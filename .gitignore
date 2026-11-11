@@ -265,3 +265,16 @@ pip-log.txt
 .DS_Store
 old_version
 
+
+
+#################
+## Zig Windows build (zig-setup.ps1)
+#################
+
+build/
+extern/
+logs/
+zig-windows.cmake
+zig-windows.cmake_*
+zig-*.cmd
+zig-*.cmd_*
