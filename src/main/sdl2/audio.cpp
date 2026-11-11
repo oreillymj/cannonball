@@ -17,6 +17,7 @@
 #include <iostream>
 #include <cstring>
 #include <vector>
+#include <cmath>
 #include <SDL.h>
 
 #include "sdl2/audio.hpp"
@@ -52,9 +53,11 @@ static int startup_callbacks;// once as it starts (in the first quarter second),
                              // mean the game is too slow.
 
 // Drift correction (see Audio::tick)
-static const int DRIFT_STEP_BYTES = 512;  // One more sample per frame for each step outside range
-static const int DRIFT_MAX = 100;         // At most one sample in this many (1%)
+static const double DRIFT_BYTES_PER_SAMPLE = 1024.0; // Level error per sample added / removed a frame
+static const double DRIFT_MAX = 0.01;     // At most 1% faster or slower
 static double smooth_gap;                 // Buffered bytes, averaged over recent frames
+static double rs_pos;                     // Resampler: input position, relative to this frame
+static int16_t rs_prev[2];                // Resampler: last input sample of the previous frame
 static std::vector<int16_t> drift_buffer;
 
 // SDL Audio Callback Function
@@ -180,6 +183,8 @@ void Audio::clear_buffers()
     refilling = false;
     callbacks_run = 0;
     smooth_gap = dsp_write_pos;
+    rs_pos = -1.0;
+    rs_prev[0] = rs_prev[1] = 0;
 }
 
 void Audio::stop_audio()
@@ -225,11 +230,14 @@ void Audio::resume_audio()
 // Drift correction: each frame adds 1/60th of a second of sound, so the amount buffered only
 // stays level if frames come at exactly 60Hz. With V-Sync they come at the display's rate,
 // which is never exactly that: on a 60.2Hz display the buffer fills until the game has to
-// wait for room every frame (adding lag and judder); on a 59.9Hz display it runs dry. So when
-// the level drifts outside its range, drop or repeat a few samples per frame, spread evenly:
-// more the further out it is, up to 1%. It settles at the rate the display needs (about 0.5%
-// on a phone measured at 60.2Hz), a pitch change too small to hear. (With timer-based pacing, adjust_speed() keeps
-// the level in range by changing the frame rate instead, so this rarely acts.)
+// wait for room every frame (adding lag and judder); on a 59.9Hz display it runs dry. So each
+// frame's sound is resampled a little faster or slower to steer the level to its target: more
+// the further off it is, up to 1%. It settles at the rate the display needs (about 0.5% on a
+// phone measured at 60.2Hz), a pitch change too small to hear. Resampling interpolates between
+// samples and carries over from frame to frame, so it adds no clicks; dropping or repeating
+// whole samples did, which could be heard on sharp sounds such as speech and tyre squeals.
+// (With timer-based pacing, adjust_speed() keeps the level in range by changing the frame rate
+// instead, and the target here is the middle of its range, so this rarely acts.)
 void Audio::tick()
 {
     int bytes_written = 0;
@@ -277,44 +285,51 @@ void Audio::tick()
     // this is the gap as of the most recent callback
     int gap = dsp_write_pos - dsp_read_pos;
     // an estimation of the current gap, adding time since then
+    double drift = 0.0;
     if (callbacktick != 0)
     {
         gap_est = (int) (gap - (bytes_per_ms)*(SDL_GetTicks() - callbacktick));
 
-        // Drift correction (see above). Low: below the margin. High: a callback above it.
+        // Drift correction (see above): samples to add (+) or remove (-) this frame
         smooth_gap += 0.05 * (gap_est - smooth_gap);
-        const int high   = margin_bytes + SAMPLES * bytes_per_sample;
-        const int frames = samples_written / CHANNELS;
-        int step = 0;   // Samples to drop (negative) or repeat (positive) this frame
-        if (smooth_gap > high)
-            step = -(1 + (int) ((smooth_gap - high) / DRIFT_STEP_BYTES));
-        else if (smooth_gap < margin_bytes)
-            step = 1 + (int) ((margin_bytes - smooth_gap) / DRIFT_STEP_BYTES);
-        if (step < -frames / DRIFT_MAX) step = -frames / DRIFT_MAX;
-        if (step >  frames / DRIFT_MAX) step =  frames / DRIFT_MAX;
+        const double target = margin_bytes + (SND_SPREAD * config.sound.rate / 2000) * bytes_per_sample;
+        drift = (target - smooth_gap) / DRIFT_BYTES_PER_SAMPLE;
+    }
 
-        if (step != 0)
+    {
+        const int frames = samples_written / CHANNELS;
+        const double limit = frames * DRIFT_MAX;
+        if (drift >  limit) drift =  limit;
+        if (drift < -limit) drift = -limit;
+
+        // Linear interpolation. Input position -1 is the last sample of the previous frame, so
+        // the output is continuous. With no correction this is an exact copy, one sample late.
+        const double step = frames / (frames + drift);
+        drift_buffer.resize((size_t) (frames + limit + 2) * CHANNELS);
+        const int16_t* in  = (int16_t*) mix_buffer;
+        int16_t* out = &drift_buffer[0];
+        const size_t max_out = drift_buffer.size() / CHANNELS;
+        size_t n = 0;
+        double pos = rs_pos;
+        while (pos < frames - 1 && n < max_out)
         {
-            const int count = step < 0 ? -step : step;
-            const int every = frames / count;
-            drift_buffer.resize((frames + count + 1) * CHANNELS);
-            int16_t* in  = (int16_t*) mix_buffer;
-            int16_t* out = &drift_buffer[0];
-            int n = 0;
-            for (int f = 0; f < frames; f++)
+            const int    i    = (int) floor(pos);
+            const double frac = pos - i;
+            for (int c = 0; c < (int) CHANNELS; c++)
             {
-                const bool adjust = (f % every) == every / 2;
-                if (adjust && step < 0)
-                    continue;                                   // drop this sample
-                for (int c = 0; c < (int) CHANNELS; c++)
-                    out[n++] = in[f * CHANNELS + c];
-                if (adjust && step > 0)
-                    for (int c = 0; c < (int) CHANNELS; c++)    // repeat this sample
-                        out[n++] = in[f * CHANNELS + c];
+                const int a = i < 0 ? rs_prev[c] : in[i * CHANNELS + c];
+                const int b = in[(i + 1) * CHANNELS + c];
+                out[n * CHANNELS + c] = (int16_t) (a + (b - a) * frac);
             }
-            mbuf8 = (uint8_t*) out;
-            bytes_written = n * (BITS / 8);
+            n++;
+            pos += step;
         }
+        rs_pos = pos - frames;
+        for (int c = 0; c < (int) CHANNELS; c++)
+            rs_prev[c] = in[(frames - 1) * CHANNELS + c];
+
+        mbuf8 = (uint8_t*) out;
+        bytes_written = (int) (n * CHANNELS * (BITS / 8));
     }
 
     // if there isn't enough room...
