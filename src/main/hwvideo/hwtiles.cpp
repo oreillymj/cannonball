@@ -200,9 +200,17 @@ void hwtiles::render_all_tiles(uint16_t* buf)
     }
 }
 
-void hwtiles::render_tile_layer(uint16_t* buf, uint8_t page_index, uint8_t priority_draw)
+void hwtiles::render_tile_layer(uint16_t* buf, uint8_t page_index, uint8_t priority_draw, const uint8_t* hidden_rows)
 {
     int16_t Colour, x, y, Priority = 0;
+
+    // hidden_before[n] = number of hidden lines above line n, so a tile's lines can be
+    // checked in one step.
+    uint16_t hidden_before[S16_HEIGHT + 1];
+    hidden_before[0] = 0;
+    for (int i = 0; i < S16_HEIGHT; i++)
+        hidden_before[i + 1] = hidden_before[i] + (hidden_rows && hidden_rows[i] ? 1 : 0);
+    const bool any_hidden = hidden_before[S16_HEIGHT] != 0;
 
     uint16_t ActPage = 0;
     uint16_t EffPage = page[page_index];
@@ -258,6 +266,15 @@ void hwtiles::render_tile_layer(uint16_t* buf, uint8_t page_index, uint8_t prior
 
                 if (y < -288)
                     y += 512;
+
+                // Skip the tile if every line it covers on screen is painted over later
+                if (any_hidden && y > -8 && y < S16_HEIGHT)
+                {
+                    const int top = y < 0 ? 0 : y;
+                    const int bottom = y + 8 > S16_HEIGHT ? S16_HEIGHT : y + 8;
+                    if (hidden_before[bottom] - hidden_before[top] == bottom - top)
+                        continue;
+                }
 
                 uint16_t ColourOff = TILEMAP_COLOUR_OFFSET;
                 if (Colour >= 0x20)

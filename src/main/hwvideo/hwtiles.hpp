@@ -25,7 +25,9 @@ public:
     void restore_tiles();
     void set_x_clamp(const uint16_t);
     void update_tile_values();
-    void render_tile_layer(uint16_t*, uint8_t, uint8_t);
+    // hidden_rows (optional, S16_HEIGHT entries): lines that are painted over in full
+    // later in the frame (HWRoad::foreground_rows). Tiles lying entirely on them are skipped.
+    void render_tile_layer(uint16_t*, uint8_t, uint8_t, const uint8_t* hidden_rows = NULL);
     void render_text_layer(uint16_t*, uint8_t);
     void render_all_tiles(uint16_t*);
 

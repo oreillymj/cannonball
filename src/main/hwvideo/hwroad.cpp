@@ -211,16 +211,11 @@ void HWRoad::write32(uint32_t* adr, const uint32_t data)
 
 uint16_t HWRoad::read_road_control()
 {
-    uint32_t *src = (uint32_t *)ram;
-    uint32_t *dst = (uint32_t *)ramBuff;
-
-    // swap the halves of the road RAM
-    for (uint16_t i = 0; i < ROAD_RAM_SIZE/4; i++)
-    {
-        uint32_t temp = *src;
-        *src++ = *dst;
-        *dst++ = temp;
-    }
+    // Swap the halves of the road RAM. Swapping the pointers has the same effect as
+    // exchanging the contents, without copying 8 KB every frame.
+    uint16_t* temp = ram;
+    ram = ramBuff;
+    ramBuff = temp;
 
     return 0xffff;
 }
@@ -230,18 +225,44 @@ void HWRoad::write_road_control(const uint8_t road_control)
     this->road_control = road_control;
 }
 
+// Which lines does render_foreground overwrite in full?
+// It skips a line when both roads are sky (bit 0x800). Otherwise it draws the whole line,
+// except in modes 0 and 3, which show only road 0 or road 1 and skip the line when that
+// road is sky. The hi-res renderer applies the same test to both rows of a lo-res line.
+// Port of the "road sky-fill skip" from J1mbo/cannonball-se (commit f5f0fad4).
+void HWRoad::foreground_rows(uint8_t* out, bool enabled) const
+{
+    for (int y = 0; y < S16_HEIGHT; y++)
+    {
+        const bool sky0 = (ramBuff[0x000 + y] & 0x800) != 0;
+        const bool sky1 = (ramBuff[0x100 + y] & 0x800) != 0;
+        bool drawn;
+        switch (road_control & 3)
+        {
+            case 0:  drawn = !sky0;           break;
+            case 3:  drawn = !sky1;           break;
+            default: drawn = !(sky0 && sky1); break;
+        }
+        out[y] = enabled && drawn;
+    }
+}
+
 // ------------------------------------------------------------------------------------------------
 // Road Rendering: Lores Version
 // ------------------------------------------------------------------------------------------------
 
 // Background: Look for solid fill scanlines
-void HWRoad::render_background_lores(uint16_t* pixels)
+void HWRoad::render_background_lores(uint16_t* pixels, const uint8_t* fg_rows)
 {
     int x, y;
     uint16_t* roadram = ramBuff;
 
     for (y = 0; y < S16_HEIGHT; y++) 
     {
+        // The road foreground repaints this line, so don't fill it
+        if (fg_rows[y])
+            continue;
+
         int data0 = roadram[0x000 + y];
         int data1 = roadram[0x100 + y];
 
@@ -413,13 +434,17 @@ void HWRoad::render_foreground_lores(uint16_t* pixels)
 // ------------------------------------------------------------------------------------------------
 // High Resolution (Double Resolution) Road Rendering
 // ------------------------------------------------------------------------------------------------
-void HWRoad::render_background_hires(uint16_t* pixels)
+void HWRoad::render_background_hires(uint16_t* pixels, const uint8_t* fg_rows)
 {
     int x, y;
     uint16_t* roadram = ramBuff;
 
     for (y = 0; y < config.s16_height; y += 2) 
     {
+        // The road foreground repaints both rows of this line, so don't fill or copy them
+        if (fg_rows[y >> 1])
+            continue;
+
         int data0 = roadram[0x000 + (y >> 1)];
         int data1 = roadram[0x100 + (y >> 1)];
 
