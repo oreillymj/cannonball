@@ -186,7 +186,14 @@ void Audio::resume_audio()
     }
 }
 
-// Called every frame to update the audio
+// Called every frame to update the audio.
+//
+// dsp_buffer and its positions are shared with fill_audio(), which SDL runs on its audio
+// thread while holding the device lock. They must only be changed while holding that lock:
+// SDL_LockAudioDevice(dev). (SDL_LockAudio() only locks the legacy device 1, which is never
+// the device SDL_OpenAudioDevice() returns, so it did nothing here. The game thread could then
+// rebase the positions in the middle of a callback, leaving the read position ahead of the
+// write position: the next callback copied a negative length and wrote past SDL's buffer.)
 void Audio::tick()
 {
     int bytes_written = 0;
@@ -229,7 +236,7 @@ void Audio::tick()
     bytes_per_ms = (bytes_per_sample) * (config.sound.rate/1000.0);
     bytes_written = (BITS == 8 ? samples_written : samples_written*2);
     
-    SDL_LockAudio();
+    SDL_LockAudioDevice(dev);
 
     // this is the gap as of the most recent callback
     int gap = dsp_write_pos - dsp_read_pos;
@@ -241,10 +248,10 @@ void Audio::tick()
     while (gap + bytes_written > dsp_buffer_bytes) 
     {
         // then we allow the callback to run..
-        SDL_UnlockAudio();
+        SDL_UnlockAudioDevice(dev);
         // and delay until it runs and allows space.
         SDL_Delay(1);
-        SDL_LockAudio();
+        SDL_LockAudioDevice(dev);
         //printf("sound buffer overflow:%d %d\n",gap, dsp_buffer_bytes);
         gap = dsp_write_pos - dsp_read_pos;
     }
@@ -273,7 +280,7 @@ void Audio::tick()
         dsp_write_pos -= dsp_buffer_bytes;
         dsp_read_pos -= dsp_buffer_bytes;
     }
-    SDL_UnlockAudio();
+    SDL_UnlockAudioDevice(dev);
 }
 
 // Adjust the speed of the emulator, based on audio streaming performance.
@@ -339,7 +346,7 @@ void Audio::load_wav(const char* filename)
             return;
         }
         
-        SDL_LockAudio();
+        SDL_LockAudioDevice(dev);
 
         // Halve Volume Of Wav File
         uint8_t* data_vol = new uint8_t[length];
@@ -375,7 +382,7 @@ void Audio::load_wav(const char* filename)
         }
 
         resume_audio();
-        SDL_UnlockAudio();
+        SDL_UnlockAudioDevice(dev);
     }
 }
 
@@ -411,6 +418,8 @@ void fill_audio(void *udata, Uint8 *stream, int len)
     static char last_bytes[MAX_SAMPLE_SIZE];
 
     gap = dsp_write_pos - dsp_read_pos;
+    if (gap < 0)        // Never expected; play silence-like repeats rather than read garbage
+        gap = 0;
     if (gap < len) 
     {
         underflow_amount = len - gap;

@@ -37,6 +37,10 @@ public:
 
     bool enabled;
 
+    // Incremented whenever the renderer (window and GL context) is recreated. A new context
+    // has its own swap interval, so the main loop re-checks V-Sync when this changes.
+    int renderer_generation = 0;
+
 	Video();
     ~Video();
     

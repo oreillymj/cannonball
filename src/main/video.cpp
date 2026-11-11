@@ -126,6 +126,7 @@ int Video::set_video_mode(video_settings_t* settings)
 
     set_shadow_intensity(settings->shadow == 0 ? shadow::ORIGINAL : shadow::MAME);
 
+    renderer_generation++;
     renderer->init(config.s16_width, config.s16_height, settings->scale, settings->mode, settings->scanlines);
 
     return 1;
