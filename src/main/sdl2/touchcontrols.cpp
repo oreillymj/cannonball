@@ -25,6 +25,10 @@ static const uint32_t COL_LABEL     = 0xFFFFFFE8;
 // The overlay is rasterised at half the screen resolution and scaled up.
 static const int OVERLAY_DIVISOR = 2;
 
+// Menu up/down auto-repeat while held (milliseconds)
+static const uint32_t REPEAT_DELAY = 400;
+static const uint32_t REPEAT_RATE  = 110;
+
 // ------------------------------------------------------------------------------------------------
 // 5x7 bitmap font for the button labels. Each row is 5 bits, bit 4 = leftmost pixel.
 // ------------------------------------------------------------------------------------------------
@@ -61,17 +65,18 @@ static const uint8_t* find_glyph(char c)
 
 TouchControls::TouchControls()
 {
-    enabled  = false;
-    screen_w = 16;
-    screen_h = 9;
-    image_w  = image_h = 0;
+    enabled     = false;
+    screen_w    = 16;
+    screen_h    = 9;
+    layout_mode = LAYOUT_MENU;
+    image_w     = image_h = 0;
     image_dirty = true;
     gear_low_latch = false;
-    drawn_gear_mode = -1;
 
     memset(pressed, 0, sizeof(pressed));
     memset(drawn_pressed, 0, sizeof(drawn_pressed));
     memset(applied, 0, sizeof(applied));
+    memset(held_since, 0, sizeof(held_since));
     memset(controls, 0, sizeof(controls));
     layout();
 }
@@ -97,12 +102,13 @@ void TouchControls::set_screen_size(int width, int height)
 }
 
 // ------------------------------------------------------------------------------------------------
-// Layout. Sizes are based on the screen height so the buttons stay square and thumb sized:
+// Layouts. Sizes are based on the screen height so the buttons stay square and thumb sized.
 //
-//   [COIN] [START]                                   [MENU]
+// In game:                                       In menus:
 //
-//                                           [ LO  ] [ HI  ]
-//   [ <  ] [  > ]                           [BRAKE] [ GAS ]
+//   [COIN] [START]               [MENU]                [ ^ ]
+//                          [ LO  ] [ HI  ]                             [BACK] [SELECT]
+//   [ <  ] [  > ]          [BRAKE] [ GAS ]          [ < ] [ v ] [ > ]
 // ------------------------------------------------------------------------------------------------
 void TouchControls::layout()
 {
@@ -115,34 +121,67 @@ void TouchControls::layout()
     const float gh = 0.16f;    // Gear button height
     const float sw = 0.20f;    // Small button width
     const float sh = 0.11f;    // Small button height
-
-    #define SETC(id, X, Y, W, H, L) \
-        controls[id].x = (X) / aspect; controls[id].y = (Y); \
-        controls[id].w = (W) / aspect; controls[id].h = (H); \
-        controls[id].label = (L); controls[id].shown = true;
+    const float d  = 0.20f;    // Menu D-pad button size
+    const float dg = 0.025f;   // Menu D-pad gap
 
     const float right = aspect;   // Right edge in height units
     const float by    = 1.0f - m - b;
+    const float dy    = 1.0f - m - d;
 
-    SETC(C_LEFT,  m,                  by,            b,  b,  NULL);
-    SETC(C_RIGHT, m + b + g,          by,            b,  b,  NULL);
-    SETC(C_GAS,   right - m - b,      by,            b,  b,  "GAS");
-    SETC(C_BRAKE, right - m - 2*b - g, by,           b,  b,  "BRAKE");
-    SETC(C_HI,    right - m - b,      by - g - gh,   b,  gh, "HI");
-    SETC(C_LO,    right - m - 2*b - g, by - g - gh,  b,  gh, "LO");
-    SETC(C_COIN,  m,                  m,             sw, sh, "COIN");
-    SETC(C_START, m + sw + g,         m,             sw, sh, "START");
-    SETC(C_MENU,  right - m - sw,     m,             sw, sh, "MENU");
+    #define SETC(id, L, X, Y, W, H, TEXT, ARROW) \
+        controls[id].x = (X) / aspect; controls[id].y = (Y); \
+        controls[id].w = (W) / aspect; controls[id].h = (H); \
+        controls[id].label = (TEXT); controls[id].arrow = (ARROW); \
+        controls[id].layout = (L);
+
+    // Game
+    SETC(C_LEFT,  LAYOUT_GAME, m,                   by,          b,  b,  NULL,    ARROW_LEFT);
+    SETC(C_RIGHT, LAYOUT_GAME, m + b + g,           by,          b,  b,  NULL,    ARROW_RIGHT);
+    SETC(C_GAS,   LAYOUT_GAME, right - m - b,       by,          b,  b,  "GAS",   ARROW_NONE);
+    SETC(C_BRAKE, LAYOUT_GAME, right - m - 2*b - g, by,          b,  b,  "BRAKE", ARROW_NONE);
+    SETC(C_HI,    LAYOUT_GAME, right - m - b,       by - g - gh, b,  gh, "HI",    ARROW_NONE);
+    SETC(C_LO,    LAYOUT_GAME, right - m - 2*b - g, by - g - gh, b,  gh, "LO",    ARROW_NONE);
+    SETC(C_COIN,  LAYOUT_GAME, m,                   m,           sw, sh, "COIN",  ARROW_NONE);
+    SETC(C_START, LAYOUT_GAME, m + sw + g,          m,           sw, sh, "START", ARROW_NONE);
+    SETC(C_MENU,  LAYOUT_GAME, right - m - sw,      m,           sw, sh, "MENU",  ARROW_NONE);
+
+    // Menus
+    SETC(C_M_LEFT,   LAYOUT_MENU, m,                   dy,          d, d, NULL,     ARROW_LEFT);
+    SETC(C_M_DOWN,   LAYOUT_MENU, m + d + dg,          dy,          d, d, NULL,     ARROW_DOWN);
+    SETC(C_M_RIGHT,  LAYOUT_MENU, m + 2 * (d + dg),    dy,          d, d, NULL,     ARROW_RIGHT);
+    SETC(C_M_UP,     LAYOUT_MENU, m + d + dg,          dy - d - dg, d, d, NULL,     ARROW_UP);
+    SETC(C_M_SELECT, LAYOUT_MENU, right - m - b,       by,          b, b, "SELECT", ARROW_NONE);
+    SETC(C_M_BACK,   LAYOUT_MENU, right - m - 2*b - g, by,          b, b, "BACK",   ARROW_NONE);
 
     #undef SETC
 
+    update_shown();
     image_dirty = true;
+}
+
+// Show the controls of the current layout. Gear buttons are hidden with automatic gears.
+void TouchControls::update_shown()
+{
+    const bool auto_gears = config.controls.gear == config.controls.GEAR_AUTO;
+
+    for (int i = 0; i < C_COUNT; i++)
+    {
+        bool shown = controls[i].layout == layout_mode;
+        if ((i == C_LO || i == C_HI) && auto_gears)
+            shown = false;
+
+        if (controls[i].shown != shown)
+        {
+            controls[i].shown = shown;
+            image_dirty = true;
+        }
+    }
 }
 
 int TouchControls::hit_test(float x, float y) const
 {
     // Slightly enlarge the hit areas so near misses still register.
-    const float pad_y = 0.02f;
+    const float pad_y = 0.015f;
     const float pad_x = pad_y * screen_h / screen_w;
 
     for (int i = 0; i < C_COUNT; i++)
@@ -207,77 +246,110 @@ void TouchControls::release_all()
 
 void TouchControls::update_pressed()
 {
-    memset(pressed, 0, sizeof(pressed));
+    bool now[C_COUNT];
+    memset(now, 0, sizeof(now));
     for (size_t i = 0; i < fingers.size(); i++)
         if (fingers[i].control >= 0)
-            pressed[fingers[i].control] = true;
+            now[fingers[i].control] = true;
+
+    const uint32_t ticks = SDL_GetTicks();
+    for (int i = 0; i < C_COUNT; i++)
+        if (now[i] && !pressed[i])
+            held_since[i] = ticks;
+
+    memcpy(pressed, now, sizeof(pressed));
 
     if (memcmp(pressed, drawn_pressed, sizeof(pressed)) != 0)
         image_dirty = true;
+}
+
+// Held button with auto-repeat: on for the first REPEAT_DELAY, then pulses on and off,
+// so menus that react to new presses keep stepping.
+bool TouchControls::repeat(int control, uint32_t now) const
+{
+    if (!pressed[control]) return false;
+    const uint32_t held = now - held_since[control];
+    if (held < REPEAT_DELAY) return true;
+    return ((held - REPEAT_DELAY) / REPEAT_RATE) % 2 == 1;
 }
 
 // ------------------------------------------------------------------------------------------------
 // Feed the touch state into Input. Keys are only written when the touch state changes, so a
 // keyboard used at the same time keeps working.
 // ------------------------------------------------------------------------------------------------
-void TouchControls::set_key(int control, int key, bool state)
-{
-    if (applied[control] != state)
-    {
-        input.keys[key] = state;
-        applied[control] = state;
-    }
-}
-
 void TouchControls::apply()
 {
+    // Game layout while playing (including attract mode); menu layout everywhere else.
+    const bool in_game = cannonball::state == cannonball::STATE_GAME ||
+                         cannonball::state == cannonball::STATE_INIT_GAME;
+    const Layout wanted = in_game ? LAYOUT_GAME : LAYOUT_MENU;
+    if (wanted != layout_mode)
+    {
+        layout_mode = wanted;
+        release_all();      // Fingers were on the other layout's buttons
+    }
+    update_shown();
+
     const bool active = visible();
     if (!active && !fingers.empty())
         release_all();
 
-    // Gear buttons are hidden when using automatic gears.
-    const int gear_mode = config.controls.gear;
-    const bool show_gears = gear_mode != config.controls.GEAR_AUTO;
-    if (controls[C_LO].shown != show_gears || gear_mode != drawn_gear_mode)
+    bool want[NUM_KEYS];
+    memset(want, 0, sizeof(want));
+
+    if (active && layout_mode == LAYOUT_GAME)
     {
-        controls[C_LO].shown = controls[C_HI].shown = show_gears;
-        drawn_gear_mode = gear_mode;
-        image_dirty = true;
+        want[Input::LEFT]  = pressed[C_LEFT];
+        want[Input::RIGHT] = pressed[C_RIGHT];
+        want[Input::ACCEL] = pressed[C_GAS];
+        want[Input::BRAKE] = pressed[C_BRAKE];
+        want[Input::COIN]  = pressed[C_COIN];
+        want[Input::START] = pressed[C_START];
+        want[Input::MENU]  = pressed[C_MENU];
+
+        // Gears: LO / HI select a gear directly, whatever the configured gear mode.
+        const int  gear_mode = config.controls.gear;
+        const bool lo = controls[C_LO].shown && pressed[C_LO];
+        const bool hi = controls[C_HI].shown && pressed[C_HI];
+
+        if (gear_mode == config.controls.GEAR_SEPARATE)
+        {
+            // Gear 1 = low, Gear 2 = high
+            want[Input::GEAR1] = lo;
+            want[Input::GEAR2] = hi;
+        }
+        else if (gear_mode == config.controls.GEAR_PRESS)
+        {
+            // Cabinet shifter: low gear while Gear 1 is held.
+            if (lo) gear_low_latch = true;
+            if (hi) gear_low_latch = false;
+            want[Input::GEAR1] = gear_low_latch;
+        }
+        else if (gear_mode == config.controls.GEAR_BUTTON)
+        {
+            // Toggle mode: press Gear 1 only when the requested gear differs from the current
+            // one (oinputs.gear: false = low, true = high). Released once it has changed.
+            want[Input::GEAR1] = (lo && oinputs.gear) || (hi && !oinputs.gear);
+        }
+    }
+    else if (active && layout_mode == LAYOUT_MENU)
+    {
+        const uint32_t now = SDL_GetTicks();
+        want[Input::UP]    = repeat(C_M_UP, now);
+        want[Input::DOWN]  = repeat(C_M_DOWN, now);
+        want[Input::LEFT]  = pressed[C_M_LEFT];      // Time trial course select
+        want[Input::RIGHT] = pressed[C_M_RIGHT];
+        want[Input::START] = pressed[C_M_SELECT];
+        want[Input::MENU]  = pressed[C_M_BACK];      // Back one level
     }
 
-    set_key(C_LEFT,  Input::LEFT,  active && pressed[C_LEFT]);
-    set_key(C_RIGHT, Input::RIGHT, active && pressed[C_RIGHT]);
-    set_key(C_GAS,   Input::ACCEL, active && pressed[C_GAS]);
-    set_key(C_BRAKE, Input::BRAKE, active && pressed[C_BRAKE]);
-    set_key(C_COIN,  Input::COIN,  active && pressed[C_COIN]);
-    set_key(C_START, Input::START, active && pressed[C_START]);
-    set_key(C_MENU,  Input::MENU,  active && pressed[C_MENU]);
-
-    // Gears: LO / HI select a gear directly, whatever the configured gear mode.
-    // Only during gameplay, as Gear 1 also selects menu items.
-    const bool in_game = cannonball::state == cannonball::STATE_GAME;
-    const bool lo = active && in_game && show_gears && pressed[C_LO];
-    const bool hi = active && in_game && show_gears && pressed[C_HI];
-
-    if (gear_mode == config.controls.GEAR_SEPARATE)
+    for (int k = 0; k < NUM_KEYS; k++)
     {
-        // Gear 1 = low, Gear 2 = high
-        set_key(C_LO, Input::GEAR1, lo);
-        set_key(C_HI, Input::GEAR2, hi);
-    }
-    else if (gear_mode == config.controls.GEAR_PRESS)
-    {
-        // Cabinet shifter: low gear while Gear 1 is held.
-        if (lo) gear_low_latch = true;
-        if (hi) gear_low_latch = false;
-        set_key(C_LO, Input::GEAR1, active && in_game && gear_low_latch);
-    }
-    else if (gear_mode == config.controls.GEAR_BUTTON)
-    {
-        // Toggle mode: press Gear 1 only when the requested gear differs from the current
-        // one (oinputs.gear: false = low, true = high). Released again once it has changed.
-        const bool toggle = (lo && oinputs.gear) || (hi && !oinputs.gear);
-        set_key(C_LO, Input::GEAR1, toggle);
+        if (want[k] != applied[k])
+        {
+            input.keys[k] = want[k];
+            applied[k]    = want[k];
+        }
     }
 }
 
@@ -368,6 +440,21 @@ void TouchControls::fill_triangle(float x0, float y0, float x1, float y1, float 
     }
 }
 
+void TouchControls::draw_arrow(Arrow arrow, int x, int y, int w, int h, uint32_t c)
+{
+    const float cx = x + w * 0.5f, cy = y + h * 0.5f;
+    const float s  = std::min(w, h) * 0.22f;
+
+    switch (arrow)
+    {
+        case ARROW_LEFT:  fill_triangle(cx - s, cy, cx + s * 0.7f, cy - s, cx + s * 0.7f, cy + s, c); break;
+        case ARROW_RIGHT: fill_triangle(cx + s, cy, cx - s * 0.7f, cy - s, cx - s * 0.7f, cy + s, c); break;
+        case ARROW_UP:    fill_triangle(cx, cy - s, cx - s, cy + s * 0.7f, cx + s, cy + s * 0.7f, c); break;
+        case ARROW_DOWN:  fill_triangle(cx, cy + s, cx - s, cy - s * 0.7f, cx + s, cy - s * 0.7f, c); break;
+        default: break;
+    }
+}
+
 void TouchControls::draw_text(const char* s, int cx, int cy, int scale, uint32_t c)
 {
     const int len = (int) strlen(s);
@@ -417,13 +504,7 @@ void TouchControls::rasterise()
         }
         else
         {
-            // Steering arrow
-            const float cx = x + w * 0.5f, cy = y + h * 0.5f;
-            const float s  = std::min(w, h) * 0.22f;
-            if (i == C_LEFT)
-                fill_triangle(cx - s, cy, cx + s * 0.7f, cy - s, cx + s * 0.7f, cy + s, COL_LABEL);
-            else
-                fill_triangle(cx + s, cy, cx - s * 0.7f, cy - s, cx - s * 0.7f, cy + s, COL_LABEL);
+            draw_arrow(c.arrow, x, y, w, h, COL_LABEL);
         }
     }
 }

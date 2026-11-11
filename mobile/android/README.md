@@ -82,16 +82,24 @@ On a phone you can also copy them over a USB file transfer (MTP). If the ROMs ar
 | Start | Start (Menu) |
 | Coin | Y |
 | Change view | X |
-| Menu | Back (View) |
+| Menu during a game / back one level in menus | Back (View) |
 | Navigate menus | D-pad or left stick, A or Start to select |
 
-**On-screen touch controls.** On phones and tablets without a gamepad, an overlay appears:
+**On-screen touch controls.** On phones and tablets without a gamepad, an overlay appears. Its layout depends on where you are.
+
+*During a game* (including the attract mode):
 
 - steering ◀ ▶ at the bottom left
 - BRAKE and GAS at the bottom right, with LO and HI gear above them
-- COIN, START and MENU at the top
+- COIN and START at the top left
+- MENU at the top right, which leaves the game for the CannonBall menus
 
-Several fingers work at once, and a finger can slide between buttons. LO and HI select a gear directly. In the menus, ◀ ▶ move the cursor and GAS selects. The overlay is hidden while a gamepad is connected, and comes back when it disconnects.
+*In the CannonBall menus:*
+
+- a D-pad at the bottom left. ▲ ▼ move the cursor and repeat while held. ◀ ▶ pick the course on the time trial map.
+- SELECT and BACK at the bottom right. BACK goes up one menu level, the same as choosing BACK in the list.
+
+Several fingers work at once, and a finger can slide between buttons. LO and HI select a gear directly. The overlay is hidden while a gamepad is connected, and comes back when it disconnects.
 
 **TV remote.** On TVs with no gamepad, the remote can navigate the menus (D-pad and select), but it can't drive.
 

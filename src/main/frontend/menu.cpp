@@ -450,6 +450,12 @@ void Menu::tick_menu()
         if (--cursor < 0)
             cursor = (int)menu_selected->size() - 1;
     }
+    // Menu button: go back one level (same as selecting BACK), as on the time trial screen.
+    else if (input.has_pressed(Input::MENU) && !menu_stack.empty())
+    {
+        osoundint.queue_sound(sound::BEEP1);
+        menu_back();
+    }
     else if (select_pressed())
     {
         // Get option that was selected
