@@ -161,3 +161,9 @@ OutRun shipped with a faulty sample ROM, `opr-10188.71`, which distorts some per
     python tools/fix-pcm-rom.py
 
 The script downloads Chris White's OutRun Enhanced Edition package, which contains the patch (free for non-commercial use), and checks the patch and the resulting ROM before writing it. If you already have the package, pass it with `--patch <file>`. Then turn on **Settings > Sound > Fix Samples** in CannonBall. Builds include `opr-10188.71f` along with the other ROMs; the Android app copies it over on its next launch.
+
+To apply any of the Enhanced Edition bsdiff patches yourself, use `tools/rompatch.py SOURCE PATCH DEST`. It checks the patch, the source ROM and the result by CRC32, and writes nothing unless all three match. For example:
+
+    python tools/rompatch.py roms/opr-10188.71 patches/patch-opr-10188.71 roms/opr-10188.71f
+
+`python tools/rompatch.py --help` lists every known patch, with an example and a description of each. The four `patch-epr-*` patches build the Enhanced Edition program ROMs for arcade boards or MAME. CannonBall doesn't use those, so write them outside `roms/`. The `patches/` folder is ignored by git.

@@ -30,7 +30,6 @@ already present), 1 = failed, 2 = opr-10188.71 not found.
 """
 
 import argparse
-import bz2
 import hashlib
 import io
 import os
@@ -38,6 +37,9 @@ import sys
 import urllib.request
 import zipfile
 import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from rompatch import bspatch  # noqa: E402  (tools/rompatch.py)
 
 ROM_IN = "opr-10188.71"
 ROM_OUT = "opr-10188.71f"
@@ -57,51 +59,6 @@ PATCH_SHA256 = "44cd84308431d27eccf3e420122bfdafce57218e586efe5c4297ca030a8eef0a
 def fail(message, code=1):
     print("ERROR: " + message, file=sys.stderr)
     sys.exit(code)
-
-
-def offtin(b):
-    """bsdiff's 64-bit sign-magnitude little-endian integer."""
-    value = int.from_bytes(b[:7] + bytes([b[7] & 0x7F]), "little")
-    return -value if b[7] & 0x80 else value
-
-
-def bspatch(old, patch):
-    """Apply a BSDIFF40 patch (the format of bsdiff/bspatch 4.x)."""
-    if patch[:8] != b"BSDIFF40":
-        raise ValueError("not a BSDIFF40 patch")
-    ctrl_len, diff_len, new_size = offtin(patch[8:16]), offtin(patch[16:24]), offtin(patch[24:32])
-    if ctrl_len < 0 or diff_len < 0 or new_size < 0:
-        raise ValueError("corrupt patch header")
-    ctrl = bz2.decompress(patch[32:32 + ctrl_len])
-    diff = bz2.decompress(patch[32 + ctrl_len:32 + ctrl_len + diff_len])
-    extra = bz2.decompress(patch[32 + ctrl_len + diff_len:])
-
-    new = bytearray(new_size)
-    old_pos = new_pos = ctrl_pos = diff_pos = extra_pos = 0
-    while new_pos < new_size:
-        if ctrl_pos + 24 > len(ctrl):
-            raise ValueError("corrupt patch (control data ends early)")
-        add = offtin(ctrl[ctrl_pos:ctrl_pos + 8])
-        copy = offtin(ctrl[ctrl_pos + 8:ctrl_pos + 16])
-        seek = offtin(ctrl[ctrl_pos + 16:ctrl_pos + 24])
-        ctrl_pos += 24
-        if add < 0 or copy < 0 or new_pos + add + copy > new_size:
-            raise ValueError("corrupt patch (bad control entry)")
-
-        # Add the difference bytes to the old data
-        for i in range(add):
-            o = old_pos + i
-            new[new_pos + i] = (diff[diff_pos + i] + (old[o] if 0 <= o < len(old) else 0)) & 0xFF
-        diff_pos += add
-        new_pos += add
-        old_pos += add
-
-        # Copy the extra (new) bytes
-        new[new_pos:new_pos + copy] = extra[extra_pos:extra_pos + copy]
-        extra_pos += copy
-        new_pos += copy
-        old_pos += seek
-    return bytes(new)
 
 
 def load_patch(source):
