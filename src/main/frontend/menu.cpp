@@ -267,8 +267,12 @@ void Menu::init(bool init_main_menu)
 
     if (init_main_menu)
     {
+        // The main menu is the top level: nothing to go back to. (set_menu() would record the
+        // previous menu, NULL on first launch, and BACK on the main menu would then crash.)
         menu_stack.clear();
-        set_menu(&menu_main);
+        menu_selected = &menu_main;
+        cursor        = 0;
+        is_text_menu  = false;
         refresh_menu();
     }
 
