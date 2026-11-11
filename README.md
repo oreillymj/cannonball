@@ -104,12 +104,14 @@ Each run writes a log to `logs/`. Running the script again reuses the files alre
 
 The script:
 
-1. Checks for a C++ compiler, CMake, Ninja, pkg-config, and the SDL2, Boost and OpenGL development files.
+1. Checks for a C++ compiler, CMake, Ninja, pkg-config, and the SDL2, Boost and OpenGL (or OpenGL ES) development files.
 2. Installs anything missing with `apt`, `dnf`, `pacman` or `zypper`, using `sudo`. With `--no-install` it only prints the install command.
-3. Configures `cmake/` with `-DTARGET=linux.cmake` and builds with Ninja.
+3. Configures `cmake/` with `-DTARGET=linux.cmake` (or `linux-gles.cmake`, see below) and builds with Ninja.
 4. Copies any ROMs from `roms/` into `build/roms/`.
 
 The result is `build/cannonball`. Run it from the `build` folder. Options mirror the Windows script: `--clean`, `--build-type <type>`, `--build-folder <name>` and `--git-pull`. Each run writes a log to `logs/`.
+
+**Raspberry Pi 4 / 5 and other ARM boards.** Run the same script on the board, using 64-bit Raspberry Pi OS. On ARM it builds the OpenGL ES 2.0 renderer, the one the Android build uses (`cmake/linux-gles.cmake`, with `libgles-dev`). That suits the Pi's GPU, and it also runs from the console without a desktop, through SDL's KMS/DRM video driver. `--gles` picks this renderer on any machine, and `--no-gles` picks the standard one even on ARM. (`cmake/pi4-opengles.cmake` is the original author's Pi 4 file for cross-compiling from Windows with VisualGDB; the script doesn't use it.)
 
 ### Android
 
