@@ -153,3 +153,11 @@ The first Android build downloads the Android SDK, NDK and CMake (about 3 GB) in
 Building Linux for a different architecture needs QEMU emulation. Docker Desktop includes it. On Docker Engine, register it once with:
 
     docker run --privileged --rm tonistiigi/binfmt --install arm64
+
+### Repaired sound samples (optional)
+
+OutRun shipped with a faulty sample ROM, `opr-10188.71`, which distorts some percussion in most of the music ([details](https://reassembler.blogspot.com/2013/01/outrun-original-game-shipped-with.html)). To create the repaired `opr-10188.71f` next to it in `roms/`, run:
+
+    python tools/fix-pcm-rom.py
+
+The script downloads Chris White's OutRun Enhanced Edition package, which contains the patch (free for non-commercial use), and checks the patch and the resulting ROM before writing it. If you already have the package, pass it with `--patch <file>`. Then turn on **Settings > Sound > Fix Samples** in CannonBall. Builds include `opr-10188.71f` along with the other ROMs; the Android app copies it over on its next launch.
