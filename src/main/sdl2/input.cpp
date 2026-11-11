@@ -23,6 +23,9 @@ Input::Input(void)
 
     gamepad = false;
     rumble_supported = false;
+    memset(keys, 0, sizeof(keys));
+    memset(keys_old, 0, sizeof(keys_old));
+    memset(release_pending, 0, sizeof(release_pending));
 }
 
 Input::~Input(void)
@@ -194,6 +197,36 @@ bool Input::is_pressed_clear(presses p)
 void Input::frame_done()
 {
     memcpy(&keys_old, &keys, sizeof(keys));
+
+    // Presses held back by hold_unseen_presses() have now been seen: release them
+    for (int i = 0; i < (int) (sizeof(keys) / sizeof(keys[0])); i++)
+    {
+        if (release_pending[i])
+        {
+            keys[i] = false;
+            release_pending[i] = false;
+        }
+    }
+}
+
+// A quick press can start and end before the game reads its controls (once a frame, and
+// during a race only every other frame), and would then be lost. That happens with TV
+// remotes and quick button taps. So a release that comes before the press was seen
+// (keys_old still clear) is held back until the next frame_done().
+void Input::hold_unseen_presses(const bool* before)
+{
+    for (int i = 0; i < (int) (sizeof(keys) / sizeof(keys[0])); i++)
+    {
+        if (before[i] && !keys[i] && !keys_old[i])
+        {
+            keys[i] = true;
+            release_pending[i] = true;
+        }
+        else if (keys[i] && !before[i])
+        {
+            release_pending[i] = false;     // Pressed again
+        }
+    }
 }
 
 void Input::handle_key_down(SDL_Keysym* keysym)
@@ -204,7 +237,10 @@ void Input::handle_key_down(SDL_Keysym* keysym)
 
 void Input::handle_key_up(SDL_Keysym* keysym)
 {
+    bool before[sizeof(keys)];
+    memcpy(before, keys, sizeof(keys));
     handle_key(keysym->sym, false);
+    hold_unseen_presses(before);
 }
 void Input::handle_key(const int key, const bool is_pressed)
 {
@@ -240,6 +276,21 @@ void Input::handle_key(const int key, const bool is_pressed)
         case SDLK_F5:
             keys[MENU] = is_pressed;
             break;
+
+#ifdef __ANDROID__
+        // TV remote (see MainActivity.dispatchKeyEvent): the centre / Enter button selects,
+        // Back goes back one menu level (or to the menu from a game), as does the Menu button.
+        case SDLK_SELECT:
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+            keys[START] = is_pressed;
+            break;
+
+        case SDLK_AC_BACK:
+        case SDLK_MENU:
+            keys[MENU] = is_pressed;
+            break;
+#endif
     }
 }
 
@@ -382,7 +433,10 @@ void Input::handle_joy_down(SDL_JoyButtonEvent* evt)
 void Input::handle_joy_up(SDL_JoyButtonEvent* evt)
 {
     if (controller != NULL) return;
+    bool before[sizeof(keys)];
+    memcpy(before, keys, sizeof(keys));
     handle_joy(evt->button, false);
+    hold_unseen_presses(before);
 }
 
 void Input::handle_controller_down(SDL_ControllerButtonEvent* evt)
@@ -393,7 +447,10 @@ void Input::handle_controller_down(SDL_ControllerButtonEvent* evt)
 
 void Input::handle_controller_up(SDL_ControllerButtonEvent* evt)
 {
+    bool before[sizeof(keys)];
+    memcpy(before, keys, sizeof(keys));
     handle_joy(evt->button, false);
+    hold_unseen_presses(before);
 }
 
 void Input::handle_joy(const uint8_t button, const bool is_pressed)

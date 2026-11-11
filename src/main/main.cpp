@@ -95,6 +95,11 @@ static void process_events(void)
                 // Handle key presses.
                 if (event.key.keysym.sym == SDLK_ESCAPE)
                     state = STATE_QUIT;
+#ifdef __ANDROID__
+                // Back on the main menu closes the app, as Android users expect
+                else if (event.key.keysym.sym == SDLK_AC_BACK && state == STATE_MENU && menu->at_top_level())
+                    state = STATE_QUIT;
+#endif
                 else
                     input.handle_key_down(&event.key.keysym);
                 break;

@@ -110,9 +110,16 @@ On a phone you can also copy them over a USB file transfer (MTP). If the ROMs ar
 
 Several fingers work at once, and a finger can slide between buttons. LO and HI select a gear directly. The overlay is hidden while a gamepad is connected, and comes back when it disconnects.
 
-**TV remote.** On TVs with no gamepad, the remote can navigate the menus (D-pad and select), but it can't drive.
+**TV remote.** On TVs with no gamepad, the remote can drive the menus, but it can't drive the car:
 
-The Android Back button closes the app.
+| Remote | Action |
+| --- | --- |
+| D-pad | Move the cursor (left / right pick the course on the time trial map) |
+| Centre (select) | Select |
+| Back | Back one menu level; during a game, the CannonBall menu |
+| Menu (☰) | The CannonBall menu |
+
+**Back button / gesture.** Back works the same way on phones: back one menu level, or the menu during a game. On the main menu it closes the app.
 
 ## Fire TV (sideloading)
 

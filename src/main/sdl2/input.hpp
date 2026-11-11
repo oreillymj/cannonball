@@ -95,6 +95,10 @@ public:
 private:
     static const int CENTRE = 0x80;
 
+    // A button pressed and released before the game read it (see hold_unseen_presses)
+    bool release_pending[15];
+    void hold_unseen_presses(const bool* before);
+
     // SDL Joystick / Keypad
     SDL_Joystick *stick;
     SDL_GameController* controller;

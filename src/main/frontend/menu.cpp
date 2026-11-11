@@ -287,6 +287,11 @@ void Menu::init(bool init_main_menu)
     state = STATE_MENU;
 }
 
+bool Menu::at_top_level() const
+{
+    return state == STATE_MENU && menu_stack.empty();
+}
+
 void Menu::tick()
 {
     switch (state)

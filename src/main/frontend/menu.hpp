@@ -24,6 +24,9 @@ public:
     void init(bool init_main_menu = true);
     void tick();
 
+    // On the main menu, with nothing to go back to (Android: Back then closes the app)
+    bool at_top_level() const;
+
 private:
     CabDiag* cabdiag;
 
