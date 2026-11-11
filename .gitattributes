@@ -20,3 +20,7 @@
 *.PDF	 diff=astextplain
 *.rtf	 diff=astextplain
 *.RTF	 diff=astextplain
+
+# Shell scripts must keep LF endings, even in a Windows checkout used from WSL.
+*.sh    text eol=lf
+gradlew text eol=lf

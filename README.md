@@ -96,10 +96,29 @@ Each run writes a log to `logs/`. Running the script again reuses the files alre
     cmake -S cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=../zig-windows.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DTARGET=win64-zig.cmake
     ninja -C build
 
+### Linux
+
+`linux-setup.sh` builds CannonBall with your distribution's own compiler and libraries. From the repository root, run:
+
+    ./linux-setup.sh
+
+The script:
+
+1. Checks for a C++ compiler, CMake, Ninja, pkg-config, and the SDL2, Boost and OpenGL development files.
+2. Installs anything missing with `apt`, `dnf`, `pacman` or `zypper`, using `sudo`. With `--no-install` it only prints the install command.
+3. Configures `cmake/` with `-DTARGET=linux.cmake` and builds with Ninja.
+4. Copies any ROMs from `roms/` into `build/roms/`.
+
+The result is `build/cannonball`. Run it from the `build` folder. Options mirror the Windows script: `--clean`, `--build-type <type>`, `--build-folder <name>` and `--git-pull`. Each run writes a log to `logs/`.
+
 ### Android
 
-A minimal Android project (SDL2 + NDK, built with Gradle) lives in `mobile/android`. To build a debug APK, run:
+A minimal Android project (SDL2 + NDK, built with Gradle) lives in `mobile/android`. To build a debug APK on Windows, run:
 
     powershell -ExecutionPolicy Bypass -File mobile\android\Setup-AndroidEnv.ps1
+
+On Linux or macOS, run:
+
+    mobile/android/setup-android-env.sh
 
 See [mobile/android/README.md](mobile/android/README.md) for the requirements, ROMs (they can be bundled into the APK), controls (gamepad or on-screen touch) and sideloading onto a Fire TV.

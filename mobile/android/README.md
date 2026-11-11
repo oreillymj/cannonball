@@ -20,13 +20,19 @@ Gradle 9.1.0 and the Android Gradle Plugin 9.0.0 are fetched by the Gradle wrapp
 
 ## Build
 
-From the repository root:
+From the repository root on Windows:
 
     powershell -ExecutionPolicy Bypass -File mobile\android\Setup-AndroidEnv.ps1
 
+On Linux or macOS:
+
+    mobile/android/setup-android-env.sh
+
+The two scripts do the same thing. The bash version uses the same options in lowercase with dashes: `--no-refresh`, `--install-missing`, `--no-build`, `--no-fetch`, `--persist` (which writes to `~/.profile`), `--studio-path` and `--sdk-path`. Run it with `--help` for the full list. It needs `curl`, `unzip`, `tar` and `sha256sum` (or `shasum` on macOS).
+
 The script:
 
-1. Finds Android Studio's JDK and the Android SDK, and sets `JAVA_HOME` and `ANDROID_HOME` for the session.
+1. Finds a JDK and the Android SDK, and sets `JAVA_HOME` and `ANDROID_HOME` for the session. It uses Android Studio's bundled JDK; the bash version also accepts an existing `JAVA_HOME` or `java` on the `PATH` if it is version 17 or later.
 2. Reads the required versions from `app\build.gradle` and the Gradle files, and checks that the matching SDK packages are installed.
 3. Downloads any missing dependencies into `extern\`: the SDL2 2.32.10 source and the Boost 1.88.0 headers. Both are pinned and checked against SHA-256 hashes. Boost is shared with `zig-setup.ps1`.
 4. Runs `gradlew :app:assembleDebug`.
