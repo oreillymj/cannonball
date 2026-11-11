@@ -53,3 +53,45 @@ Build
 * Edit config.xml to reflect the paths of your roms and res directories. By default, they should be in the working directory.
 * Copy the OutRun revision B romset to the roms subdirectory. 
 * You can then compile, debug and run from Visual Studio as expected.
+
+### Windows with Zig (no Visual Studio required)
+
+`zig-setup.ps1` builds CannonBall using [Zig](https://ziglang.org/) as the C++ compiler. It needs no Visual Studio, MinGW or DirectX SDK, and it downloads everything else for you.
+
+From the repository root, run:
+
+    powershell -ExecutionPolicy Bypass -File zig-setup.ps1
+
+The script:
+
+1. Installs CMake, Ninja and Zig 0.17.0 if they are missing. It asks for Administrator rights only when it needs to install something.
+2. Generates the Zig CMake toolchain (`zig-windows.cmake`) and its wrapper scripts (`zig-*.cmd`) in the repository root.
+3. Downloads SDL2 (MinGW package) and the Boost headers into `extern/`. Both versions are pinned and their SHA-256 hashes are verified.
+4. Configures `cmake/` with `-DTARGET=win64-zig.cmake` and builds with Ninja.
+5. Copies `SDL2.dll` and any ROMs from `roms/` next to the executable.
+
+The result is `build\cannonball.exe`, with `config.xml`, `res\` and `roms\` alongside it. Run it from the `build` folder.
+
+**ROMs:** ROMs are not needed to build, only to play. Copy the OutRun Revision B romset (see `roms/roms.txt`) into `roms/` and rerun the script, or copy the files straight into `build\roms\`.
+
+**Options:**
+
+| Option | Effect |
+| --- | --- |
+| `-BuildType <type>` | `Release` (default), `Debug`, `RelWithDebInfo` or `MinSizeRel` |
+| `-Clean` | Delete the build folder first. Required after changing the Zig install or the toolchain file. |
+| `-BuildFolder <name>` | Build directory name (default `build`) |
+| `-GitPull` | Run `git pull --ff-only` on this repository first, installing Git if necessary |
+| `-BackupFiles` | Keep timestamped copies of the regenerated toolchain and wrapper files |
+| `-NoPause` | Don't wait for ENTER at the end (useful for automation) |
+
+Example of a clean debug build:
+
+    powershell -ExecutionPolicy Bypass -File zig-setup.ps1 -Clean -BuildType Debug
+
+Each run writes a log to `logs/`. Running the script again reuses the files already downloaded to `extern/` and only rebuilds what has changed.
+
+**Building manually:** once the script has run at least once, you can rebuild without it:
+
+    cmake -S cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=../zig-windows.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DTARGET=win64-zig.cmake
+    ninja -C build
