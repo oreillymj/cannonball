@@ -1,0 +1,19 @@
+# Build context for docker/Dockerfile: the sources only, no local build output.
+# ROMs in roms/ are included; the INCLUDE_ROMS build argument decides whether they
+# reach the output.
+.git
+.vscode
+.idea
+build
+build-*
+dist
+logs
+extern
+zig-windows.cmake*
+zig-*.cmd*
+mobile/android/.gradle
+mobile/android/.kotlin
+mobile/android/build
+mobile/android/app/build
+mobile/android/app/.cxx
+mobile/android/local.properties

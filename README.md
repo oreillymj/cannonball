@@ -122,3 +122,34 @@ On Linux or macOS, run:
     mobile/android/setup-android-env.sh
 
 See [mobile/android/README.md](mobile/android/README.md) for the requirements, ROMs (they can be bundled into the APK), controls (gamepad or on-screen touch) and sideloading onto a Fire TV.
+
+### Docker (any host)
+
+`docker/Dockerfile` builds the Linux version and the Android APK inside containers, so the only requirement is Docker with buildx: Docker Engine on Linux, or Docker Desktop on Windows and macOS. From the repository root, run:
+
+    ./docker-build.sh linux          # or: android, all
+
+On Windows, use PowerShell:
+
+    powershell -ExecutionPolicy Bypass -File docker-build.ps1 android
+
+The results go to `dist/`:
+
+- `dist/linux/` contains `cannonball`, `config.xml`, `res/` and `roms/`. The executable is built on Ubuntu 24.04 and needs that system's SDL2 at run time, so on the target machine install `libsdl2-2.0-0` (or your distribution's SDL2 package). Run it from that folder.
+- `dist/android/` contains `Cannonball.apk`.
+
+Options (PowerShell names in brackets):
+
+| Option | Effect |
+| --- | --- |
+| `--platform linux/amd64,linux/arm64` (`-Platform`) | Build the Linux version for other CPU architectures. Each one goes to its own subfolder, such as `dist/linux/linux_arm64/`. |
+| `--no-roms` (`-NoRoms`) | Leave the ROMs in `roms/` out of the output and the APK |
+| `--apk-name <name>` (`-ApkName`) | APK file name (default `Cannonball`) |
+| `--output <dir>` (`-Output`) | Output folder (default `dist`) |
+| `--no-cache` (`-NoCache`) | Rebuild every image layer |
+
+The first Android build downloads the Android SDK, NDK and CMake (about 3 GB) into a Docker image layer. Later builds reuse it, along with cached Gradle downloads and native build files. The Android NDK only runs on x86-64, so on an ARM host (such as an Apple Silicon Mac) that stage runs under emulation and is much slower.
+
+Building Linux for a different architecture needs QEMU emulation. Docker Desktop includes it. On Docker Engine, register it once with:
+
+    docker run --privileged --rm tonistiigi/binfmt --install arm64
