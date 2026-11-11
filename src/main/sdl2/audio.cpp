@@ -36,8 +36,20 @@ static int dsp_write_pos;
 static int dsp_read_pos;
 static int callbacktick;     // tick at which callback occured
 static int bytes_per_sample; // Number of bytes per sample entry (usually 4 bytes if stereo and 16-bit sound)
-static int margin_bytes;     // Buffered audio to keep beyond one callback: SND_DELAY milliseconds
 static bool refilling;       // Ran dry: hold the last sample until the buffer has refilled
+
+// Buffered audio to keep beyond one callback. It starts at SND_DELAY milliseconds and grows by
+// MARGIN_STEP_MS each time the buffer runs dry, up to MARGIN_MAX_MS. A device that keeps up
+// (a phone) keeps the low latency. One that sometimes misses frames (a Fire TV Stick) gets the
+// cushion it needs: each slow frame adds less than a frame's worth of sound, so a few in a row
+// empty a small buffer. The learned margin is kept when the audio restarts.
+static const int MARGIN_STEP_MS = 20;
+static const int MARGIN_MAX_MS  = 120;
+static int margin_ms = 0;
+static volatile int margin_bytes;
+static int callbacks_run;    // Since the audio (re)started. The device always drains the buffer
+static int startup_callbacks;// once as it starts (in the first quarter second), which doesn't
+                             // mean the game is too slow.
 
 // Drift correction (see Audio::tick)
 static const int DRIFT_STEP_BYTES = 512;  // One more sample per frame for each step outside range
@@ -124,15 +136,18 @@ void Audio::start_audio()
 	    }
 
         bytes_per_sample = CHANNELS * (BITS / 8);
-        margin_bytes     = ((config.sound.rate * SND_DELAY) / 1000) * bytes_per_sample;
+        if (margin_ms == 0)
+            margin_ms = SND_DELAY;
+        margin_bytes     = ((config.sound.rate * margin_ms) / 1000) * bytes_per_sample;
+        startup_callbacks = config.sound.rate / 4 / SAMPLES;
 
         // Start Audio
         sound_enabled = true;
 
         // how many fragments in the dsp buffer
         const int DSP_BUFFER_FRAGS = 5;
-        int specified_delay_samps = (config.sound.rate * SND_DELAY) / 1000;
-        int dsp_buffer_samps = SAMPLES * DSP_BUFFER_FRAGS + specified_delay_samps;
+        int max_margin_samps = (config.sound.rate * MARGIN_MAX_MS) / 1000;
+        int dsp_buffer_samps = SAMPLES * DSP_BUFFER_FRAGS + max_margin_samps;
         dsp_buffer_bytes = CHANNELS * dsp_buffer_samps * (BITS / 8);
         dsp_buffer = new uint8_t[dsp_buffer_bytes];
 
@@ -150,8 +165,7 @@ void Audio::start_audio()
 void Audio::clear_buffers()
 {
     dsp_read_pos  = 0;
-    int specified_delay_samps = (config.sound.rate * SND_DELAY) / 1000;
-    dsp_write_pos = (specified_delay_samps+SAMPLES) * bytes_per_sample;
+    dsp_write_pos = margin_bytes + SAMPLES * bytes_per_sample;
     avg_gap = 0.0;
     gap_est = 0;
 
@@ -164,6 +178,7 @@ void Audio::clear_buffers()
 
     callbacktick = 0;
     refilling = false;
+    callbacks_run = 0;
     smooth_gap = dsp_write_pos;
 }
 
@@ -363,8 +378,8 @@ double Audio::adjust_speed()
         avg_gap = avg_gap + alpha * (gap_est - avg_gap);
     }
 
-    gap_too_small = (SND_DELAY * config.sound.rate * bytes_per_sample)/1000;
-    gap_too_large = ((SND_DELAY + SND_SPREAD) * config.sound.rate * bytes_per_sample)/1000;
+    gap_too_small = margin_bytes;
+    gap_too_large = margin_bytes + (SND_SPREAD * config.sound.rate * bytes_per_sample)/1000;
     
     if (avg_gap < gap_too_small) 
     {
@@ -499,7 +514,14 @@ void fill_audio(void *udata, Uint8 *stream, int len)
 
     if (gap < len) 
     {
+        // Ran dry: refill before playing on, and keep a bigger cushion from now on
         refilling = true;
+        if (margin_ms < MARGIN_MAX_MS && callbacks_run > startup_callbacks)
+        {
+            margin_ms += MARGIN_STEP_MS;
+            margin_bytes = ((config.sound.rate * margin_ms) / 1000) * bytes_per_sample;
+            SDL_Log("Audio ran dry: buffering %dms from now on", margin_ms);
+        }
         underflow_amount = len - gap;
         len = gap;
     }
@@ -533,6 +555,7 @@ void fill_audio(void *udata, Uint8 *stream, int len)
     }
     dsp_read_pos = newpos;
 
+    callbacks_run++;
     // Record the tick at which the callback occured.
     callbacktick = SDL_GetTicks();
 }
