@@ -243,6 +243,34 @@ static void tick()
     }
 }
 
+// ------------------------------------------------------------------------------------------------
+// Decide whether V-Sync can pace the game.
+//
+// The engine produces one frame of game logic and audio per displayed frame when V-Sync is used.
+// That only works when the display refreshes at the game's frame rate: on a 50Hz TV (common in
+// Europe), a 120Hz phone or a 144Hz monitor the game and its audio run at the wrong speed, and the
+// audio buffer under- or over-runs (choppy sound). In that case fall back to the timer-based frame
+// pacing, which also adjusts speed to keep the audio buffer level.
+//
+// Approach from CannonBall-SE (https://github.com/J1mbo/cannonball-se), which only trusts V-Sync
+// when the reported refresh rate equals the configured frame rate.
+// ------------------------------------------------------------------------------------------------
+static bool use_vsync()
+{
+    if (config.video.vsync != 1 || !video.supports_vsync())   // supports_vsync() enables it
+        return false;
+
+    SDL_DisplayMode mode;
+    if (SDL_GetCurrentDisplayMode(0, &mode) == 0 && mode.refresh_rate > 0 && mode.refresh_rate != config.fps)
+    {
+        SDL_Log("Display refresh rate is %dHz, game runs at %dfps: using timer-based frame pacing",
+                mode.refresh_rate, config.fps);
+        SDL_GL_SetSwapInterval(0);   // Don't let the display rate throttle the game
+        return false;
+    }
+    return true;
+}
+
 static void main_loop()
 {
     // FPS Counter (If Enabled)
@@ -251,7 +279,8 @@ static void main_loop()
     fps_count.start();
 
     // General Frame Timing
-    bool vsync = config.video.vsync == 1 && video.supports_vsync();
+    bool vsync = use_vsync();
+    int vsync_fps = config.fps;         // Frame rate the V-Sync decision was made for
     Timer frame_time;
     int t;                              // Actual timing of tick in ms as measured by SDL (ms)
     double deltatime  = 0;              // Time we want an entire frame to take (ms)
@@ -259,6 +288,13 @@ static void main_loop()
 
     while (state != STATE_QUIT)
     {
+        // Frame rate changed in the menu: re-evaluate V-Sync
+        if (config.fps != vsync_fps)
+        {
+            vsync     = use_vsync();
+            vsync_fps = config.fps;
+        }
+
         frame_time.start();
         // Tick Engine
         tick();

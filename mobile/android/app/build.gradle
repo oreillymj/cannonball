@@ -102,3 +102,30 @@ def stageCannonballAssets = tasks.register('stageCannonballAssets', Sync) {
 tasks.named('preBuild') {
     dependsOn stageCannonballAssets
 }
+
+// Named APK. After assembleDebug / assembleRelease, the APK is also copied to
+//   mobile/android/build/<name>.apk           (debug)
+//   mobile/android/build/<name>-release.apk   (release)
+// <name> is the cannonball.apkName property: "Cannonball" by default (gradle.properties),
+// or override it with -Pcannonball.apkName=MyName.
+def apkName = (findProperty('cannonball.apkName') ?: 'Cannonball').toString().trim()
+def apkOutDir = rootProject.layout.buildDirectory
+
+['debug', 'release'].each { buildType ->
+    def suffix = buildType == 'debug' ? '' : "-${buildType}"
+    def copyApk = tasks.register("copy${buildType.capitalize()}Apk", Copy) {
+        description = "Copies the ${buildType} APK to ${apkName}${suffix}.apk"
+        inputs.property('apkName', apkName)     // a new name must re-run the copy
+        from(layout.buildDirectory.dir("outputs/apk/${buildType}")) {
+            include '*.apk'
+            rename { "${apkName}${suffix}.apk" }
+        }
+        into apkOutDir
+        doLast {
+            logger.lifecycle("APK: ${apkOutDir.get().file("${apkName}${suffix}.apk").asFile}")
+        }
+    }
+    tasks.matching { it.name == "assemble${buildType.capitalize()}" }.configureEach {
+        finalizedBy copyApk
+    }
+}

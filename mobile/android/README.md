@@ -37,9 +37,11 @@ The script:
 3. Downloads any missing dependencies into `extern\`: the SDL2 2.32.10 source and the Boost 1.88.0 headers. Both are pinned and checked against SHA-256 hashes. Boost is shared with `zig-setup.ps1`.
 4. Runs `gradlew :app:assembleDebug`.
 
-The APK is written to `mobile\android\app\build\outputs\apk\debug\app-debug.apk`. To install it on a connected device:
+The APK is written to `mobile\android\build\Cannonball.apk`. To install it on a connected device:
 
-    adb install -r mobile\android\app\build\outputs\apk\debug\app-debug.apk
+    adb install -r mobile\android\build\Cannonball.apk
+
+**APK name.** The name comes from `cannonball.apkName` in `gradle.properties`, which defaults to `Cannonball`. To change it for one build, use `-ApkName MyName` (or `--apk-name MyName` with the bash script), or pass `-Pcannonball.apkName=MyName` to Gradle. Gradle's own copy is still written to `app\build\outputs\apk\debug\app-debug.apk`. A release build is written as `<name>-release.apk`.
 
 Useful options:
 
@@ -51,6 +53,7 @@ Useful options:
 | `-NoFetch` | Fail instead of downloading missing dependencies |
 | `-Persist` | Also save `JAVA_HOME` and `ANDROID_HOME` to your user environment |
 | `-StudioPath`, `-SdkPath` | Use these when Android Studio or the SDK isn't found automatically |
+| `-ApkName <name>` | Name of the APK in `mobile\android\build\` (default `Cannonball`) |
 
 Once the dependencies are in `extern\`, you can also build with `gradlew.bat :app:assembleDebug` from this folder, or open the folder in Android Studio.
 
@@ -120,9 +123,11 @@ The Android Back button closes the app.
 5. Install from the PC (accept the debugging prompt on the TV the first time):
 
         adb connect <fire-tv-ip>:5555
-        adb -s <fire-tv-ip>:5555 install -r mobile\android\app\build\outputs\apk\debug\app-debug.apk
+        adb -s <fire-tv-ip>:5555 install -r mobile\android\build\Cannonball.apk
 
 CannonBall then appears under **Your Apps & Channels**. Build with ROMs in `roms/` so the APK includes them (see above). Otherwise, push them over the same adb connection to the path shown in "Copying ROMs yourself".
+
+**50 Hz TVs.** OutRun's game logic runs at 60 (or 30) frames per second. When the display refreshes at a different rate, for example a TV set to 50 Hz, CannonBall stops pacing itself on vsync. It times frames itself instead, which keeps the game at the right speed and the sound smooth. The cost is some judder in the scrolling, so a 60 Hz output mode on the Fire TV still looks best. A real 50 fps game mode isn't possible, because it would run the whole game about 17% slow.
 
 ## Changing the package name
 

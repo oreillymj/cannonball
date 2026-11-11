@@ -40,6 +40,8 @@
 #   --no-refresh              Leave out --refresh-dependencies (faster once cached)
 #   --no-fetch                Don't download missing dependencies; fail instead
 #   --persist                 Save JAVA_HOME and ANDROID_HOME to ~/.profile
+#   --apk-name NAME           Name of the APK written to mobile/android/build/ (default:
+#                             cannonball.apkName in gradle.properties, i.e. Cannonball)
 #   -h, --help                Show this help
 #
 # Example:
@@ -70,6 +72,7 @@ NO_BUILD=0
 NO_REFRESH=0
 NO_FETCH=0
 PERSIST=0
+APK_NAME=""
 
 usage() {
     sed -n '3,/^# =\{20,\}$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
@@ -91,6 +94,7 @@ while [[ $# -gt 0 ]]; do
         --no-refresh)           NO_REFRESH=1 ;;
         --no-fetch)             NO_FETCH=1 ;;
         --persist)              PERSIST=1 ;;
+        --apk-name)             APK_NAME="${2:?}"; shift ;;
         -h|--help)              usage; exit 0 ;;
         *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
@@ -608,12 +612,18 @@ sh ./gradlew --stop
 
 gradle_args=(:app:assembleDebug)
 [[ $NO_REFRESH -eq 0 ]] && gradle_args+=(--refresh-dependencies)
+[[ -n "$APK_NAME" ]] && gradle_args+=("-Pcannonball.apkName=$APK_NAME")
 step "./gradlew ${gradle_args[*]}"
 sh ./gradlew "${gradle_args[@]}"
 code=$?
 
 if [[ $code -eq 0 ]]; then
-    apk="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+    # app/build.gradle copies the APK to build/<name>.apk (cannonball.apkName, default Cannonball)
+    name="$APK_NAME"
+    if [[ -z "$name" ]] && find_value "$PROJECT_DIR/gradle.properties" '^[[:space:]]*cannonball\.apkName[[:space:]]*=[[:space:]]*([^[:space:]]+)' 1; then
+        name="$FV_VALUE"
+    fi
+    apk="$PROJECT_DIR/build/${name:-Cannonball}.apk"
     echo
     echo "${C_OK}Build succeeded.${C_OFF}"
     if [[ -f "$apk" ]]; then

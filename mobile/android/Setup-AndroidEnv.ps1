@@ -58,6 +58,10 @@
 .PARAMETER NoFetch
     Do not download missing dependencies into extern; fail instead.
 
+.PARAMETER ApkName
+    Name of the APK written to mobile\android\build\ (without .apk). Defaults to the
+    cannonball.apkName property in gradle.properties, which is "Cannonball".
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File mobile\android\Setup-AndroidEnv.ps1 -NoRefresh -InstallMissing
 
@@ -77,7 +81,8 @@ param(
     [switch]$NoBuild,
     [switch]$NoRefresh,
     [switch]$NoFetch,
-    [switch]$Persist
+    [switch]$Persist,
+    [string]$ApkName
 )
 
 # Windows PowerShell 5.1 leaves $PSScriptRoot empty inside param() defaults, so resolve it here.
@@ -508,6 +513,7 @@ try {
 
     $gradleArgs = @(':app:assembleDebug')
     if (-not $NoRefresh) { $gradleArgs += '--refresh-dependencies' }
+    if ($ApkName) { $gradleArgs += "-Pcannonball.apkName=$ApkName" }
     Write-Step ".\gradlew.bat $($gradleArgs -join ' ')"
     & .\gradlew.bat @gradleArgs
     $code = $LASTEXITCODE
@@ -516,7 +522,14 @@ try {
 }
 
 if ($code -eq 0) {
-    $apk = Join-Path $ProjectDir 'app\build\outputs\apk\debug\app-debug.apk'
+    # app\build.gradle copies the APK to build\<name>.apk (cannonball.apkName, default Cannonball)
+    $name = $ApkName
+    if (-not $name) {
+        $prop = Select-String -Path (Join-Path $ProjectDir 'gradle.properties') -Pattern '^\s*cannonball\.apkName\s*=\s*(.+?)\s*$' |
+            Select-Object -First 1
+        $name = if ($prop) { $prop.Matches[0].Groups[1].Value } else { 'Cannonball' }
+    }
+    $apk = Join-Path $ProjectDir "build\$name.apk"
     Write-Host ""
     Write-Host "Build succeeded." -ForegroundColor Green
     if (Test-Path $apk) { Write-Host "APK: $apk"; Write-Host "Install: adb install -r `"$apk`"" }
