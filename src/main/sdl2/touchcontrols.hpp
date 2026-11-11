@@ -85,6 +85,7 @@ private:
     std::vector<Finger> fingers;
 
     bool pressed[C_COUNT];          // Current touch state per control
+    uint8_t tapped[C_COUNT];        // Frames a new touch still counts as pressed after release
     bool drawn_pressed[C_COUNT];    // State the overlay image was drawn with
     bool applied[NUM_KEYS];         // State last written to Input::keys
     uint32_t held_since[C_COUNT];   // For auto-repeat of the menu up/down buttons
@@ -98,6 +99,7 @@ private:
     void update_shown();
     int  hit_test(float x, float y) const;
     void update_pressed();
+    bool down(int control) const;
     bool repeat(int control, uint32_t now) const;
     void rasterise();
 

@@ -16,6 +16,7 @@
 
 #include <iostream>
 #include <cstring>
+#include <vector>
 #include <SDL.h>
 
 #include "sdl2/audio.hpp"
@@ -35,6 +36,14 @@ static int dsp_write_pos;
 static int dsp_read_pos;
 static int callbacktick;     // tick at which callback occured
 static int bytes_per_sample; // Number of bytes per sample entry (usually 4 bytes if stereo and 16-bit sound)
+static int margin_bytes;     // Buffered audio to keep beyond one callback: SND_DELAY milliseconds
+static bool refilling;       // Ran dry: hold the last sample until the buffer has refilled
+
+// Drift correction (see Audio::tick)
+static const int DRIFT_STEP_BYTES = 512;  // One more sample per frame for each step outside range
+static const int DRIFT_MAX = 100;         // At most one sample in this many (1%)
+static double smooth_gap;                 // Buffered bytes, averaged over recent frames
+static std::vector<int16_t> drift_buffer;
 
 // SDL Audio Callback Function
 extern void fill_audio(void *udata, Uint8 *stream, int len);
@@ -115,6 +124,7 @@ void Audio::start_audio()
 	    }
 
         bytes_per_sample = CHANNELS * (BITS / 8);
+        margin_bytes     = ((config.sound.rate * SND_DELAY) / 1000) * bytes_per_sample;
 
         // Start Audio
         sound_enabled = true;
@@ -153,6 +163,8 @@ void Audio::clear_buffers()
         mix_buffer[i] = 0;
 
     callbacktick = 0;
+    refilling = false;
+    smooth_gap = dsp_write_pos;
 }
 
 void Audio::stop_audio()
@@ -194,6 +206,15 @@ void Audio::resume_audio()
 // the device SDL_OpenAudioDevice() returns, so it did nothing here. The game thread could then
 // rebase the positions in the middle of a callback, leaving the read position ahead of the
 // write position: the next callback copied a negative length and wrote past SDL's buffer.)
+//
+// Drift correction: each frame adds 1/60th of a second of sound, so the amount buffered only
+// stays level if frames come at exactly 60Hz. With V-Sync they come at the display's rate,
+// which is never exactly that: on a 60.2Hz display the buffer fills until the game has to
+// wait for room every frame (adding lag and judder); on a 59.9Hz display it runs dry. So when
+// the level drifts outside its range, drop or repeat a few samples per frame, spread evenly:
+// more the further out it is, up to 1%. It settles at the rate the display needs (about 0.5%
+// on a phone measured at 60.2Hz), a pitch change too small to hear. (With timer-based pacing, adjust_speed() keeps
+// the level in range by changing the frame rate instead, so this rarely acts.)
 void Audio::tick()
 {
     int bytes_written = 0;
@@ -242,7 +263,44 @@ void Audio::tick()
     int gap = dsp_write_pos - dsp_read_pos;
     // an estimation of the current gap, adding time since then
     if (callbacktick != 0)
+    {
         gap_est = (int) (gap - (bytes_per_ms)*(SDL_GetTicks() - callbacktick));
+
+        // Drift correction (see above). Low: below the margin. High: a callback above it.
+        smooth_gap += 0.05 * (gap_est - smooth_gap);
+        const int high   = margin_bytes + SAMPLES * bytes_per_sample;
+        const int frames = samples_written / CHANNELS;
+        int step = 0;   // Samples to drop (negative) or repeat (positive) this frame
+        if (smooth_gap > high)
+            step = -(1 + (int) ((smooth_gap - high) / DRIFT_STEP_BYTES));
+        else if (smooth_gap < margin_bytes)
+            step = 1 + (int) ((margin_bytes - smooth_gap) / DRIFT_STEP_BYTES);
+        if (step < -frames / DRIFT_MAX) step = -frames / DRIFT_MAX;
+        if (step >  frames / DRIFT_MAX) step =  frames / DRIFT_MAX;
+
+        if (step != 0)
+        {
+            const int count = step < 0 ? -step : step;
+            const int every = frames / count;
+            drift_buffer.resize((frames + count + 1) * CHANNELS);
+            int16_t* in  = (int16_t*) mix_buffer;
+            int16_t* out = &drift_buffer[0];
+            int n = 0;
+            for (int f = 0; f < frames; f++)
+            {
+                const bool adjust = (f % every) == every / 2;
+                if (adjust && step < 0)
+                    continue;                                   // drop this sample
+                for (int c = 0; c < (int) CHANNELS; c++)
+                    out[n++] = in[f * CHANNELS + c];
+                if (adjust && step > 0)
+                    for (int c = 0; c < (int) CHANNELS; c++)    // repeat this sample
+                        out[n++] = in[f * CHANNELS + c];
+            }
+            mbuf8 = (uint8_t*) out;
+            bytes_written = n * (BITS / 8);
+        }
+    }
 
     // if there isn't enough room...
     while (gap + bytes_written > dsp_buffer_bytes) 
@@ -420,8 +478,28 @@ void fill_audio(void *udata, Uint8 *stream, int len)
     gap = dsp_write_pos - dsp_read_pos;
     if (gap < 0)        // Never expected; play silence-like repeats rather than read garbage
         gap = 0;
+
+    // After running dry, wait until the buffer holds a full callback plus the normal margin
+    // before playing again. Otherwise the buffer stays almost empty and every small delay in
+    // the game loop is heard as a gap. That happens when the audio restarts (changing the
+    // frame rate, for example): the device pulls several callbacks at once to fill its own
+    // buffer. With V-Sync the game can't run faster to catch up, so without this the sound
+    // can stay choppy for seconds, or for good on a display slightly slower than 60Hz.
+    if (refilling)
+    {
+        if (gap < len + margin_bytes)
+        {
+            for (int i = 0; i + bytes_per_sample <= len; i += bytes_per_sample)
+                memcpy(stream + i, last_bytes, bytes_per_sample);
+            callbacktick = SDL_GetTicks();
+            return;
+        }
+        refilling = false;
+    }
+
     if (gap < len) 
     {
+        refilling = true;
         underflow_amount = len - gap;
         len = gap;
     }

@@ -29,6 +29,9 @@ static const int OVERLAY_DIVISOR = 2;
 static const uint32_t REPEAT_DELAY = 400;
 static const uint32_t REPEAT_RATE  = 110;
 
+// Minimum number of frames a touch counts as pressed (see apply)
+static const uint8_t TAP_FRAMES = 2;
+
 // ------------------------------------------------------------------------------------------------
 // 5x7 bitmap font for the button labels. Each row is 5 bits, bit 4 = leftmost pixel.
 // ------------------------------------------------------------------------------------------------
@@ -74,6 +77,7 @@ TouchControls::TouchControls()
     gear_low_latch = false;
 
     memset(pressed, 0, sizeof(pressed));
+    memset(tapped, 0, sizeof(tapped));
     memset(drawn_pressed, 0, sizeof(drawn_pressed));
     memset(applied, 0, sizeof(applied));
     memset(held_since, 0, sizeof(held_since));
@@ -241,6 +245,7 @@ void TouchControls::handle_event(const SDL_Event* event)
 void TouchControls::release_all()
 {
     fingers.clear();
+    memset(tapped, 0, sizeof(tapped));
     update_pressed();
 }
 
@@ -255,7 +260,10 @@ void TouchControls::update_pressed()
     const uint32_t ticks = SDL_GetTicks();
     for (int i = 0; i < C_COUNT; i++)
         if (now[i] && !pressed[i])
+        {
             held_since[i] = ticks;
+            tapped[i]     = TAP_FRAMES;
+        }
 
     memcpy(pressed, now, sizeof(pressed));
 
@@ -267,7 +275,7 @@ void TouchControls::update_pressed()
 // so menus that react to new presses keep stepping.
 bool TouchControls::repeat(int control, uint32_t now) const
 {
-    if (!pressed[control]) return false;
+    if (!pressed[control]) return tapped[control] > 0;
     const uint32_t held = now - held_since[control];
     if (held < REPEAT_DELAY) return true;
     return ((held - REPEAT_DELAY) / REPEAT_RATE) % 2 == 1;
@@ -276,7 +284,16 @@ bool TouchControls::repeat(int control, uint32_t now) const
 // ------------------------------------------------------------------------------------------------
 // Feed the touch state into Input. Keys are only written when the touch state changes, so a
 // keyboard used at the same time keeps working.
+//
+// A quick tap can start and end between two frames, and the game only reads its controls every
+// other frame at 60fps. So a new touch counts as pressed for at least TAP_FRAMES frames, even if
+// the finger has already lifted; otherwise quick taps are lost.
 // ------------------------------------------------------------------------------------------------
+bool TouchControls::down(int control) const
+{
+    return pressed[control] || tapped[control] > 0;
+}
+
 void TouchControls::apply()
 {
     // Game layout while playing (including attract mode); menu layout everywhere else.
@@ -299,18 +316,18 @@ void TouchControls::apply()
 
     if (active && layout_mode == LAYOUT_GAME)
     {
-        want[Input::LEFT]  = pressed[C_LEFT];
-        want[Input::RIGHT] = pressed[C_RIGHT];
-        want[Input::ACCEL] = pressed[C_GAS];
-        want[Input::BRAKE] = pressed[C_BRAKE];
-        want[Input::COIN]  = pressed[C_COIN];
-        want[Input::START] = pressed[C_START];
-        want[Input::MENU]  = pressed[C_MENU];
+        want[Input::LEFT]  = down(C_LEFT);
+        want[Input::RIGHT] = down(C_RIGHT);
+        want[Input::ACCEL] = down(C_GAS);
+        want[Input::BRAKE] = down(C_BRAKE);
+        want[Input::COIN]  = down(C_COIN);
+        want[Input::START] = down(C_START);
+        want[Input::MENU]  = down(C_MENU);
 
         // Gears: LO / HI select a gear directly, whatever the configured gear mode.
         const int  gear_mode = config.controls.gear;
-        const bool lo = controls[C_LO].shown && pressed[C_LO];
-        const bool hi = controls[C_HI].shown && pressed[C_HI];
+        const bool lo = controls[C_LO].shown && down(C_LO);
+        const bool hi = controls[C_HI].shown && down(C_HI);
 
         if (gear_mode == config.controls.GEAR_SEPARATE)
         {
@@ -337,10 +354,10 @@ void TouchControls::apply()
         const uint32_t now = SDL_GetTicks();
         want[Input::UP]    = repeat(C_M_UP, now);
         want[Input::DOWN]  = repeat(C_M_DOWN, now);
-        want[Input::LEFT]  = pressed[C_M_LEFT];      // Time trial course select
-        want[Input::RIGHT] = pressed[C_M_RIGHT];
-        want[Input::START] = pressed[C_M_SELECT];
-        want[Input::MENU]  = pressed[C_M_BACK];      // Back one level
+        want[Input::LEFT]  = down(C_M_LEFT);      // Time trial course select
+        want[Input::RIGHT] = down(C_M_RIGHT);
+        want[Input::START] = down(C_M_SELECT);
+        want[Input::MENU]  = down(C_M_BACK);      // Back one level
     }
 
     for (int k = 0; k < NUM_KEYS; k++)
@@ -351,6 +368,9 @@ void TouchControls::apply()
             applied[k]    = want[k];
         }
     }
+    for (int i = 0; i < C_COUNT; i++)
+        if (tapped[i] > 0)
+            tapped[i]--;
 }
 
 // ------------------------------------------------------------------------------------------------
