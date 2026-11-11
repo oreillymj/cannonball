@@ -95,3 +95,11 @@ Each run writes a log to `logs/`. Running the script again reuses the files alre
 
     cmake -S cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=../zig-windows.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DTARGET=win64-zig.cmake
     ninja -C build
+
+### Android
+
+A minimal Android project (SDL2 + NDK, built with Gradle) lives in `mobile/android`. To build a debug APK, run:
+
+    powershell -ExecutionPolicy Bypass -File mobile\android\Setup-AndroidEnv.ps1
+
+See [mobile/android/README.md](mobile/android/README.md) for the requirements, where to put the ROMs, and controls.

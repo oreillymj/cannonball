@@ -1,0 +1,77 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Repository root (mobile/android/app -> ../../..)
+def repoRoot = file('../../..')
+
+android {
+    namespace 'com.github.djyt.cannonball'
+    compileSdk 36
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'com.github.djyt.cannonball'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '0.1'
+
+        externalNativeBuild {
+            cmake {
+                // cmake/CMakeLists.txt picks its platform file with -DTARGET.
+                arguments '-DCMAKE_BUILD_TYPE=Release',
+                          '-DTARGET=android.cmake',
+                          '-DCMAKE_POLICY_VERSION_MINIMUM=3.5'
+                targets   'cannonball'
+            }
+        }
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    sourceSets {
+        main {
+            // SDLActivity and its helper classes come from the pinned SDL2 source
+            // fetched by Setup-AndroidEnv.ps1.
+            java.srcDirs = [
+                'src/main/java',
+                "${repoRoot}/extern/SDL2-src/android-project/app/src/main/java"
+            ]
+            // config.xml and res/*.bin, staged by stageCannonballAssets below.
+            assets.srcDirs = [layout.buildDirectory.dir('generated/cannonball-assets').get().asFile]
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file("${repoRoot}/cmake/CMakeLists.txt")
+            version '3.31.6'
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+}
+
+// Bundle the default runtime files as APK assets. On first launch main.cpp copies
+// them into the app's external files folder, next to the user's roms/ folder.
+def stageCannonballAssets = tasks.register('stageCannonballAssets', Sync) {
+    into layout.buildDirectory.dir('generated/cannonball-assets')
+    from("${repoRoot}/res") {
+        include 'config.xml'
+    }
+    from("${repoRoot}/res") {
+        include 'tilemap.bin', 'tilepatch.bin', 'gamecontrollerdb.txt'
+        into 'res'
+    }
+}
+
+tasks.named('preBuild') {
+    dependsOn stageCannonballAssets
+}

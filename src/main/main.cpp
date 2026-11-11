@@ -33,6 +33,13 @@
 // Fine to include on non-windows builds as dummy functions used.
 #include "directx/ffeedback.hpp"
 
+#ifdef __ANDROID__
+#include <cstdio>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 // ------------------------------------------------------------------------------------------------
 // Initialize Shared Variables
 // ------------------------------------------------------------------------------------------------
@@ -61,7 +68,14 @@ static void quit_func(int code)
     forcefeedback::close();
     delete menu;
     SDL_Quit();
+#ifdef __ANDROID__
+    // exit() runs static destructors while Android's Java/HWUI threads are still using
+    // them (SIGABRT: "pthread_mutex_lock called on a destroyed mutex"). End the process
+    // directly instead; the next launch then starts with fresh global state.
+    _exit(code);
+#else
     exit(code);
+#endif
 }
 
 static void process_events(void)
@@ -289,15 +303,99 @@ static bool parse_command_line(int argc, char* argv[])
     return true;
 }
 
+#ifdef __ANDROID__
+// ------------------------------------------------------------------------------------------------
+// Android: all CannonBall paths (config.xml, res/, roms/, hiscores) are relative to the working
+// directory. Use the app's external files folder, which the user can reach over USB / adb:
+//   /storage/emulated/0/Android/data/<package>/files
+// Default config.xml and res/ files are bundled as APK assets and copied there on first run,
+// so they can be edited afterwards. ROMs are supplied by the user in roms/.
+// ------------------------------------------------------------------------------------------------
+
+static std::string android_data_dir;
+
+// Copy an APK asset to the working directory, unless a copy already exists.
+static void android_install_asset(const char* name)
+{
+    struct stat st;
+    if (stat(name, &st) == 0)
+        return;
+
+    // A relative path makes SDL_RWFromFile read from the APK's assets.
+    SDL_RWops* src = SDL_RWFromFile(name, "rb");
+    if (src == NULL)
+    {
+        SDL_Log("Missing bundled asset %s: %s", name, SDL_GetError());
+        return;
+    }
+
+    FILE* dst = fopen(name, "wb");
+    if (dst != NULL)
+    {
+        char buffer[16384];
+        size_t n;
+        while ((n = SDL_RWread(src, buffer, 1, sizeof(buffer))) > 0)
+            fwrite(buffer, 1, n, dst);
+        fclose(dst);
+    }
+    else
+    {
+        SDL_Log("Unable to write %s", name);
+    }
+    SDL_RWclose(src);
+}
+
+static void android_prepare_data_dir()
+{
+    const char* dir = SDL_AndroidGetExternalStoragePath();
+    if (dir == NULL)
+        dir = SDL_AndroidGetInternalStoragePath();
+    if (dir == NULL || chdir(dir) != 0)
+    {
+        SDL_Log("Unable to use Android data directory: %s", SDL_GetError());
+        return;
+    }
+    android_data_dir = dir;
+    SDL_Log("CannonBall data directory: %s", dir);
+
+    mkdir("res", 0755);
+    mkdir("roms", 0755);
+
+    android_install_asset("config.xml");
+    android_install_asset("res/tilemap.bin");
+    android_install_asset("res/tilepatch.bin");
+    android_install_asset("res/gamecontrollerdb.txt");
+}
+
+static void android_show_missing_roms()
+{
+    std::string msg =
+        "The OutRun Revision B ROMs were not found.\n\n"
+        "Copy the ROM files (see roms.txt in the CannonBall repository) to:\n\n" +
+        android_data_dir + "/roms\n\n"
+        "for example with:\n"
+        "adb push <rom files> " + android_data_dir + "/roms/";
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "CannonBall", msg.c_str(), NULL);
+}
+#endif
+
 int main(int argc, char* argv[])
 {
-    // Parse command line arguments (config file location, LayOut data) 
+#ifdef __ANDROID__
+    android_prepare_data_dir();
+#endif
+
+    // Parse command line arguments (config file location, LayOut data)
     bool ok = parse_command_line(argc, argv);
 
     if (ok)
     {
         config.load(); // Load config.XML file
         ok = roms.load_revb_roms(config.sound.fix_samples);
+#ifdef __ANDROID__
+        if (!ok)
+            android_show_missing_roms();
+#endif
     }
     if (!ok)
     {

@@ -226,7 +226,13 @@ if(WIN32)
   set(SRCS ${SRCS} ../res/cannonball.rc)
 endif(WIN32)
 
-add_executable(cannonball ${SRCS})
+if(ANDROID)
+    # SDL's Java SDLActivity loads the game as a shared library, libmain.so.
+    add_library(cannonball SHARED ${SRCS})
+    set_target_properties(cannonball PROPERTIES OUTPUT_NAME main)
+else()
+    add_executable(cannonball ${SRCS})
+endif()
 
 # -----------------------------------------------------------------------------
 # Compiler Definitions
