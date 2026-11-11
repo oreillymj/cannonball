@@ -11,6 +11,27 @@
 
 #include "rendergles.hpp"
 #include "frontend/config.hpp"
+#include "sdl2/touchcontrols.hpp"
+
+// Touch controls overlay: textured quad in clip space, alpha blended.
+static const char* overlay_vertex_shader =
+   "attribute vec2 Position;\n"
+   "attribute vec2 TexCoord;\n"
+   "varying vec2 tex_coord;\n"
+   "void main() {\n"
+   "   gl_Position = vec4(Position, 0.0, 1.0);\n"
+   "   tex_coord = TexCoord;\n"
+   "}";
+
+static const char* overlay_fragment_shader =
+   "#ifdef GL_ES\n"
+   "precision mediump float;\n"
+   "#endif\n"
+   "uniform sampler2D Texture;\n"
+   "varying vec2 tex_coord;\n"
+   "void main() {\n"
+   "   gl_FragColor = texture2D(Texture, tex_coord);\n"
+   "}";
 
 // Uncomment only for debugging purposes.
 void gles_show_error();
@@ -135,6 +156,10 @@ const GLushort indices[] =
 
 Render::Render()
 {
+    overlay_program = 0;
+    overlay_texture = 0;
+    overlay_a_position = overlay_a_texcoord = -1;
+    overlay_tex_w = overlay_tex_h = 0;
 }
 
 Render::~Render()
@@ -143,6 +168,10 @@ Render::~Render()
 
 void Render::disable()
 {
+    if (overlay_program) glDeleteProgram(overlay_program);
+    if (overlay_texture) glDeleteTextures(1, &overlay_texture);
+    overlay_program = overlay_texture = 0;
+
     glDeleteProgram(shader.program);
     glDeleteBuffers(3, buffers); SHOW_ERROR
     glDeleteTextures(1, &texture); SHOW_ERROR
@@ -327,8 +356,94 @@ bool Render::init(int src_width, int src_height,
    
     // We leave the element array buffer binded so it's binded when we arrive to gles2_draw() on each frame.
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers[2]); SHOW_ERROR
- 
+
+    // ---------- Touch controls overlay ------------------
+    touch_controls.set_screen_size(scn_width, scn_height);
+    overlay_program = CreateProgram(overlay_vertex_shader, overlay_fragment_shader);
+    overlay_texture = 0;
+    overlay_tex_w = overlay_tex_h = 0;
+    if (overlay_program)
+    {
+        overlay_a_position = glGetAttribLocation(overlay_program, "Position");
+        overlay_a_texcoord = glGetAttribLocation(overlay_program, "TexCoord");
+        glUseProgram(overlay_program);
+        glUniform1i(glGetUniformLocation(overlay_program, "Texture"), 0);
+        glUseProgram(shader.program); SHOW_ERROR
+    }
+
     return true;
+}
+
+// Restore the GL state draw_frame() relies on (set up once in init).
+void Render::bind_game_state()
+{
+    glViewport(screen_xoff, screen_yoff, dst_width, dst_height);
+    glUseProgram(shader.program);
+    glBindTexture(GL_TEXTURE_2D, texture);
+
+    glBindBuffer(GL_ARRAY_BUFFER, buffers[0]);
+    glVertexAttribPointer(shader.a_position, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(GLfloat), NULL);
+    glEnableVertexAttribArray(shader.a_position);
+    glBindBuffer(GL_ARRAY_BUFFER, buffers[1]);
+    glVertexAttribPointer(shader.a_texcoord, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), NULL);
+    glEnableVertexAttribArray(shader.a_texcoord);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers[2]); SHOW_ERROR
+}
+
+// Draw the on-screen touch controls over the whole screen, then restore the game state.
+void Render::draw_touch_overlay()
+{
+    if (!overlay_program)
+        return;
+
+    const uint8_t* rgba;
+    int w, h;
+    const bool changed = touch_controls.get_overlay(&rgba, &w, &h);
+
+    if (!overlay_texture)
+    {
+        glGenTextures(1, &overlay_texture);
+        glBindTexture(GL_TEXTURE_2D, overlay_texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    }
+    else
+    {
+        glBindTexture(GL_TEXTURE_2D, overlay_texture);
+    }
+
+    if (w != overlay_tex_w || h != overlay_tex_h)
+    {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba); SHOW_ERROR
+        overlay_tex_w = w;
+        overlay_tex_h = h;
+    }
+    else if (changed)
+    {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba); SHOW_ERROR
+    }
+
+    // Full screen quad (clip space). Overlay row 0 is the top of the screen.
+    static const GLfloat pos[8] = { -1.0f,  1.0f,   1.0f,  1.0f,  -1.0f, -1.0f,   1.0f, -1.0f };
+    static const GLfloat uv[8]  = {  0.0f,  0.0f,   1.0f,  0.0f,   0.0f,  1.0f,   1.0f,  1.0f };
+
+    glViewport(0, 0, scn_width, scn_height);
+    glUseProgram(overlay_program);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glVertexAttribPointer(overlay_a_position, 2, GL_FLOAT, GL_FALSE, 0, pos);
+    glEnableVertexAttribArray(overlay_a_position);
+    glVertexAttribPointer(overlay_a_texcoord, 2, GL_FLOAT, GL_FALSE, 0, uv);
+    glEnableVertexAttribArray(overlay_a_texcoord);
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4); SHOW_ERROR
+    glDisable(GL_BLEND);
+
+    bind_game_state();
 }
 
 void gles_show_error()
@@ -495,9 +610,20 @@ void Render::draw_frame(uint16_t* pixels)
             GL_BGRA_EXT,                               // format of pixel data
             GL_UNSIGNED_BYTE,               	       // data type of pixel data
             screen_pixels);                            // pointer in image memory
-    
+
+#ifdef __ANDROID__
+    // Android does not preserve the back buffer between frames, so clear the whole screen
+    // (including any borders around the game image) every frame.
+    glViewport(0, 0, scn_width, scn_height);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glViewport(screen_xoff, screen_yoff, dst_width, dst_height);
+#endif
+
     glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, 0); SHOW_ERROR
-   
+
+    if (touch_controls.visible())
+        draw_touch_overlay();
+
     // We pageflip the SDL2 EGL context here
     SDL_GL_SwapWindow(window);
 }

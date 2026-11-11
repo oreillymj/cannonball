@@ -67,4 +67,13 @@ private:
 
    SDL_GLContext glcontext;
    SDL_Window *window;
+
+   // On-screen touch controls overlay (sdl2/touchcontrols.hpp)
+   GLuint overlay_program;
+   GLuint overlay_texture;
+   GLint  overlay_a_position;
+   GLint  overlay_a_texcoord;
+   int    overlay_tex_w, overlay_tex_h;
+   void   draw_touch_overlay();
+   void   bind_game_state();
 };

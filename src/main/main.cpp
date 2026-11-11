@@ -14,6 +14,7 @@
 // SDL Specific Code
 #include "sdl2/timer.hpp"
 #include "sdl2/input.hpp"
+#include "sdl2/touchcontrols.hpp"
 
 #include "video.hpp"
 
@@ -133,6 +134,26 @@ static void process_events(void)
 
             case SDL_JOYDEVICEREMOVED:
                 input.close_joy();
+#ifdef __ANDROID__
+                // Another device may still be connected (e.g. a TV remote and a gamepad).
+                input.open_joy();
+#endif
+                break;
+
+            // On-screen touch controls (only active when enabled and no gamepad is connected)
+            case SDL_FINGERDOWN:
+            case SDL_FINGERMOTION:
+            case SDL_FINGERUP:
+                touch_controls.handle_event(&event);
+                break;
+
+            case SDL_APP_WILLENTERBACKGROUND:
+                touch_controls.release_all();
+                break;
+
+            case SDL_WINDOWEVENT:
+                if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+                    touch_controls.release_all();
                 break;
 
             case SDL_QUIT:
@@ -154,6 +175,7 @@ static void tick()
         tick_frame = (frame & 3) == 1;
 
     process_events();
+    touch_controls.apply();
 
     if (tick_frame)
     {
@@ -347,6 +369,9 @@ static void android_install_asset(const char* name)
 
 static void android_prepare_data_dir()
 {
+    // Don't expose the phone's accelerometer as a joystick: it would look like a gamepad.
+    SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
+
     const char* dir = SDL_AndroidGetExternalStoragePath();
     if (dir == NULL)
         dir = SDL_AndroidGetInternalStoragePath();
@@ -365,6 +390,30 @@ static void android_prepare_data_dir()
     android_install_asset("res/tilemap.bin");
     android_install_asset("res/tilepatch.bin");
     android_install_asset("res/gamecontrollerdb.txt");
+
+    // ROMs bundled into the APK at build time (when the repository's roms/ folder had them).
+    // roms/bundled.txt lists them; existing files are never overwritten.
+    SDL_RWops* list = SDL_RWFromFile("roms/bundled.txt", "rb");
+    if (list != NULL)
+    {
+        std::string names;
+        char buffer[4096];
+        size_t n;
+        while ((n = SDL_RWread(list, buffer, 1, sizeof(buffer))) > 0)
+            names.append(buffer, n);
+        SDL_RWclose(list);
+
+        size_t start = 0;
+        while (start < names.size())
+        {
+            size_t end = names.find_first_of("\r\n", start);
+            if (end == std::string::npos) end = names.size();
+            const std::string name = names.substr(start, end - start);
+            if (!name.empty())
+                android_install_asset(("roms/" + name).c_str());
+            start = end + 1;
+        }
+    }
 }
 
 static void android_show_missing_roms()
@@ -425,6 +474,11 @@ int main(int argc, char* argv[])
 
     // Initialize SDL Audio
     audio.init();
+
+#ifdef __ANDROID__
+    // On-screen controls on touchscreen devices; hidden while a gamepad is connected.
+    touch_controls.set_enabled(SDL_GetNumTouchDevices() > 0);
+#endif
 
     state = config.menu.enabled ? STATE_INIT_MENU : STATE_INIT_GAME;
 

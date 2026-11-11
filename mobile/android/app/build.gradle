@@ -12,7 +12,8 @@ android {
 
     defaultConfig {
         applicationId 'com.github.djyt.cannonball'
-        minSdk 26
+        // 21 = Android 5.0, which also covers older Fire TV devices (Fire OS 5+).
+        minSdk 21
         targetSdk 36
         versionCode 1
         versionName '0.1'
@@ -28,7 +29,8 @@ android {
         }
 
         ndk {
-            abiFilters 'arm64-v8a'
+            // 32-bit ARM is needed for Fire TV Sticks, most of which run 32-bit Fire OS.
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
         }
     }
 
@@ -40,7 +42,7 @@ android {
                 'src/main/java',
                 "${repoRoot}/extern/SDL2-src/android-project/app/src/main/java"
             ]
-            // config.xml and res/*.bin, staged by stageCannonballAssets below.
+            // config.xml, res/*.bin and any ROMs, staged by stageCannonballAssets below.
             assets.srcDirs = [layout.buildDirectory.dir('generated/cannonball-assets').get().asFile]
         }
     }
@@ -60,7 +62,16 @@ android {
 }
 
 // Bundle the default runtime files as APK assets. On first launch main.cpp copies
-// them into the app's external files folder, next to the user's roms/ folder.
+// them into the app's external files folder.
+//
+// If the repository's roms/ folder contains ROMs, they are bundled too, with a list in
+// roms/bundled.txt, and copied to the app's roms/ folder on first launch. The resulting APK
+// then contains the ROMs: it is for your own devices only, do not distribute it.
+def romsDir = file("${repoRoot}/roms")
+def romFiles = { ->
+    (romsDir.listFiles() ?: [] as File[]).findAll { it.isFile() && it.name != 'roms.txt' }
+}
+
 def stageCannonballAssets = tasks.register('stageCannonballAssets', Sync) {
     into layout.buildDirectory.dir('generated/cannonball-assets')
     from("${repoRoot}/res") {
@@ -69,6 +80,22 @@ def stageCannonballAssets = tasks.register('stageCannonballAssets', Sync) {
     from("${repoRoot}/res") {
         include 'tilemap.bin', 'tilepatch.bin', 'gamecontrollerdb.txt'
         into 'res'
+    }
+    from(romsDir) {
+        exclude 'roms.txt'
+        into 'roms'
+    }
+
+    def destination = layout.buildDirectory.dir('generated/cannonball-assets')
+    doLast {
+        def roms = romFiles()
+        if (!roms.isEmpty()) {
+            def list = destination.get().file('roms/bundled.txt').asFile
+            list.text = roms*.name.sort().join('\n') + '\n'
+            logger.lifecycle("Bundling ${roms.size()} ROM file(s) from ${romsDir} into the APK")
+        } else {
+            logger.lifecycle("No ROMs in ${romsDir}; the APK will not include any")
+        }
     }
 }
 

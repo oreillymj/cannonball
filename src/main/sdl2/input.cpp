@@ -42,17 +42,62 @@ void Input::init(int pad_id, int* key_config, int* pad_config, int analog, int* 
     motor_limits[0] = motor_limits[1] = motor_limits[2] = 0;
 }
 
+#ifdef __ANDROID__
+// ------------------------------------------------------------------------------------------------
+// Android: SDL reports every D-pad device as a joystick, including TV remotes (e.g. the Fire TV
+// remote) and some phone buttons. So rather than "the N'th joystick", pick the first game
+// controller with analog sticks (e.g. a paired Xbox controller). Without one, fall back to any
+// joystick only on devices without a touchscreen, so a TV remote can still drive the menus;
+// on touchscreen devices the on-screen controls are used instead.
+// ------------------------------------------------------------------------------------------------
+static int android_pick_pad()
+{
+    const bool has_touchscreen = SDL_GetNumTouchDevices() > 0;
+    int fallback = -1;
+
+    for (int i = 0; i < SDL_NumJoysticks(); i++)
+    {
+        int axes = 0;
+        SDL_Joystick* j = SDL_JoystickOpen(i);
+        if (j != NULL)
+        {
+            axes = SDL_JoystickNumAxes(j);
+            SDL_JoystickClose(j);
+        }
+
+        SDL_Log("Joystick %d: %s (axes: %d, game controller: %s)", i,
+                SDL_JoystickNameForIndex(i), axes, SDL_IsGameController(i) ? "yes" : "no");
+
+        if (SDL_IsGameController(i) && axes >= 2)
+            return i;
+        if (fallback < 0 && !has_touchscreen)
+            fallback = i;
+    }
+    return fallback;
+}
+#endif
+
 void Input::open_joy()
 {
-    gamepad = SDL_NumJoysticks() > pad_id;
+#ifdef __ANDROID__
+    // Re-evaluate on every device change, e.g. an Xbox controller connecting after the remote.
+    close_joy();
+    const int index = android_pick_pad();
+    gamepad = index >= 0;
+    if (gamepad)
+        SDL_Log("Using controller: %s", SDL_JoystickNameForIndex(index));
+#else
+    const int index = pad_id;
+    gamepad = SDL_NumJoysticks() > index;
+#endif
     if (gamepad)
     {
-        stick = SDL_JoystickOpen(pad_id);
+        stick = SDL_JoystickOpen(index);
 
         // If this is a recognized Game Controller, let's pull some useful default information
-        if (SDL_IsGameController(pad_id))
+        if (SDL_IsGameController(index))
         {
-            controller = SDL_GameControllerOpen(pad_id);
+            controller = SDL_GameControllerOpen(index);
 
             bind_axis(SDL_CONTROLLER_AXIS_LEFTX, 0);                // Analog: Default Steering Axis
             bind_axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 1);         // Analog: Default Accelerate Axis
@@ -71,7 +116,13 @@ void Input::open_joy()
             bind_button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, 11);
         }
 
-        haptic = SDL_HapticOpen(pad_id);
+#ifdef __ANDROID__
+        // Haptic device indices don't match joystick indices on Android (index 0 can be
+        // the phone's own vibrator), so open the rumble of the selected controller.
+        haptic = SDL_HapticOpenFromJoystick(stick);
+#else
+        haptic = SDL_HapticOpen(index);
+#endif
         if (haptic)
         {
             rumble_supported = false;

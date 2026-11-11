@@ -102,4 +102,4 @@ A minimal Android project (SDL2 + NDK, built with Gradle) lives in `mobile/andro
 
     powershell -ExecutionPolicy Bypass -File mobile\android\Setup-AndroidEnv.ps1
 
-See [mobile/android/README.md](mobile/android/README.md) for the requirements, where to put the ROMs, and controls.
+See [mobile/android/README.md](mobile/android/README.md) for the requirements, ROMs (they can be bundled into the APK), controls (gamepad or on-screen touch) and sideloading onto a Fire TV.

@@ -5,7 +5,7 @@ A minimal Android wrapper for CannonBall. It uses SDL2's Java `SDLActivity` and 
 - `libSDL2.so` is built from the SDL2 source release.
 - `libmain.so` is the game, built from `cmake/CMakeLists.txt` with `-DTARGET=android.cmake`. It renders with the OpenGL ES 2.0 renderer (`src/main/sdl2/rendergles.cpp`).
 
-Only `arm64-v8a` is built.
+It is built for `arm64-v8a` (phones, tablets) and `armeabi-v7a` (Fire TV Sticks, most of which run 32-bit Fire OS). It runs on Android 5.0 (API 21) and later, and appears on both the phone launcher and the Android TV / Fire TV home screen.
 
 ## Requirements
 
@@ -54,17 +54,61 @@ CannonBall keeps its files in the app's external files folder:
 
     /storage/emulated/0/Android/data/com.github.djyt.cannonball/files/
 
-On first launch it copies the bundled defaults there: `config.xml` and `res/` (`tilemap.bin`, `tilepatch.bin` and `gamecontrollerdb.txt`). Hiscores are saved there too. Your edits to `config.xml` are kept, because the bundled copy is only written when the file doesn't already exist.
+On first launch it copies the bundled defaults there: `config.xml` and `res/` (`tilemap.bin`, `tilepatch.bin` and `gamecontrollerdb.txt`). Hiscores are saved there too. Your edits to `config.xml` are kept, because bundled files are only copied when they don't already exist.
 
-Copy the OutRun Revision B ROMs (see `roms/roms.txt`) into the `roms/` subfolder. Launch the app once first so the folder exists. Then, from the folder containing your ROMs:
+### ROMs bundled into the APK
+
+If the repository's `roms/` folder contains the OutRun Revision B ROMs (see `roms/roms.txt`), the build bundles them into the APK. The Gradle output then says "Bundling N ROM file(s)". The first launch copies them into the app's `roms/` subfolder. This is the easiest option for devices without easy file access, such as a Fire TV Stick.
+
+An APK built this way contains the ROMs, so keep it for your own devices and don't distribute it. If `roms/` holds only `roms.txt`, the APK contains no ROMs.
+
+### Copying ROMs yourself
+
+Without bundled ROMs, launch the app once so the folder exists, then copy the ROMs into the `roms/` subfolder. From the folder containing your ROMs:
 
     adb push . /storage/emulated/0/Android/data/com.github.djyt.cannonball/files/roms/
 
-You can also copy them over a USB file transfer (MTP) from a PC. If the ROMs are missing, the app shows a message with this path and exits.
+On a phone you can also copy them over a USB file transfer (MTP). If the ROMs are missing, the app shows a message with this path and exits.
 
 ## Controls
 
-CannonBall has no on-screen touch controls yet. To play, connect a gamepad (USB or Bluetooth) or a keyboard. Gamepads are recognised through SDL and `res/gamecontrollerdb.txt`, using the same bindings as the desktop build. The Android Back button closes the app.
+**Gamepad (e.g. Xbox controller).** CannonBall uses the first connected game controller with analog sticks: USB, or paired over Bluetooth. If one connects or disconnects while the game is running, it switches over. The bindings are the same as the desktop build:
+
+| Control | Xbox controller |
+| --- | --- |
+| Steer | Left stick |
+| Accelerate / brake | Right / left trigger (also RB / LB) |
+| Gear (toggles low/high) | A |
+| Start | Start (Menu) |
+| Coin | Y |
+| Change view | X |
+| Menu | Back (View) |
+| Navigate menus | D-pad or left stick, A or Start to select |
+
+**On-screen touch controls.** On phones and tablets without a gamepad, an overlay appears:
+
+- steering ◀ ▶ at the bottom left
+- BRAKE and GAS at the bottom right, with LO and HI gear above them
+- COIN, START and MENU at the top
+
+Several fingers work at once, and a finger can slide between buttons. LO and HI select a gear directly. In the menus, ◀ ▶ move the cursor and GAS selects. The overlay is hidden while a gamepad is connected, and comes back when it disconnects.
+
+**TV remote.** On TVs with no gamepad, the remote can navigate the menus (D-pad and select), but it can't drive.
+
+The Android Back button closes the app.
+
+## Fire TV (sideloading)
+
+1. On the Fire TV, go to **Settings > My Fire TV > About** and click the device name seven times to unlock **Developer options**.
+2. In **Settings > My Fire TV > Developer options**, turn on **ADB debugging** and allow **Apps from Unknown Sources**.
+3. Find the IP address in **Settings > My Fire TV > About > Network**.
+4. Pair the Xbox controller in **Settings > Controllers & Bluetooth Devices > Game Controllers**. Hold the controller's pair button until the Xbox logo flashes quickly.
+5. Install from the PC (accept the debugging prompt on the TV the first time):
+
+        adb connect <fire-tv-ip>:5555
+        adb -s <fire-tv-ip>:5555 install -r mobile\android\app\build\outputs\apk\debug\app-debug.apk
+
+CannonBall then appears under **Your Apps & Channels**. Build with ROMs in `roms/` so the APK includes them (see above). Otherwise, push them over the same adb connection to the path shown in "Copying ROMs yourself".
 
 ## Changing the package name
 

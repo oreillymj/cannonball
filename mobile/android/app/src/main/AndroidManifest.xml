@@ -2,11 +2,13 @@
     <!-- OpenGL ES 2.0 renderer (src/main/sdl2/rendergles.cpp) -->
     <uses-feature android:glEsVersion="0x00020000" android:required="true" />
 
-    <!-- CannonBall has no touch controls yet: a gamepad or keyboard is needed to play. -->
+    <!-- Phones/tablets use the on-screen touch controls when no gamepad is connected;
+         TVs (e.g. Fire TV) use a gamepad, so none of these are required. -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
 
     <!-- Controller rumble -->
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -15,7 +17,9 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
+        android:banner="@drawable/banner"
         android:label="CannonBall"
+        android:isGame="true"
         android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
         <activity
@@ -27,6 +31,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <!-- Android TV / Fire TV home screen -->
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
     </application>
