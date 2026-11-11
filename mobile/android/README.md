@@ -129,6 +129,16 @@ CannonBall then appears under **Your Apps & Channels**. Build with ROMs in `roms
 
 **50 Hz TVs.** OutRun's game logic runs at 60 (or 30) frames per second. When the display refreshes at a different rate, for example a TV set to 50 Hz, CannonBall stops pacing itself on vsync. It times frames itself instead, which keeps the game at the right speed and the sound smooth. The cost is some judder in the scrolling, so a 60 Hz output mode on the Fire TV still looks best. A real 50 fps game mode isn't possible, because it would run the whole game about 17% slow.
 
+## Crash reports
+
+On devices without easy access to logcat, such as a Fire TV Stick, CannonBall records why it stopped. If the last session ended in a crash, or Android ended it without a crash being recorded, the next launch shows a report on screen. The report includes the crash location (for example `libmain.so+0x1a2b3c`), a backtrace and the last log lines. It is also saved as `last-crash.txt` in the data folder.
+
+To turn the addresses into source lines, use `llvm-addr2line` from the NDK with the unstripped library from the same build. For a Fire TV Stick (32-bit):
+
+    llvm-addr2line -Cfe app/build/intermediates/cxx/Release/<hash>/obj/armeabi-v7a/libmain.so 0x1a2b3c
+
+No report after an unexpected return to the launcher means the app was asked to quit, for example by the Back button.
+
 ## Changing the package name
 
 The package name `com.github.djyt.cannonball` appears in three places:

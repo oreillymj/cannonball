@@ -98,12 +98,14 @@ set(src_sdl
 	"${main_cpp_base}/sdl2/input.hpp"
 	"${main_cpp_base}/sdl2/renderbase.hpp"
 	"${main_cpp_base}/sdl2/touchcontrols.hpp"
+	"${main_cpp_base}/sdl2/crashlog.hpp"
 
     "${main_cpp_base}/sdl2/audio.cpp"
 	"${main_cpp_base}/sdl2/timer.cpp"
 	"${main_cpp_base}/sdl2/input.cpp"
 	"${main_cpp_base}/sdl2/renderbase.cpp"
 	"${main_cpp_base}/sdl2/touchcontrols.cpp"
+	"${main_cpp_base}/sdl2/crashlog.cpp"
     )
    
 if(OPENGL)
