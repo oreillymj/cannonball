@@ -5,6 +5,7 @@
     See license.txt for more details.
 ***************************************************************************/
 
+#include <algorithm>
 #include <cstring>
 #include <iostream>
 
@@ -15,6 +16,7 @@
 #include "sdl2/timer.hpp"
 #include "sdl2/input.hpp"
 #include "sdl2/touchcontrols.hpp"
+#include "sdl2/crashlog.hpp"
 
 #include "video.hpp"
 
@@ -64,6 +66,7 @@ bool pause_engine;
 
 static void quit_func(int code)
 {
+    crashlog::set_quit();
     audio.stop_audio();
     input.close_joy();
     forcefeedback::close();
@@ -271,6 +274,53 @@ static bool use_vsync()
     return true;
 }
 
+// ------------------------------------------------------------------------------------------------
+// Check that V-Sync really runs at the game's frame rate.
+//
+// The refresh rate SDL reports can be missing or wrong (or the TV can change mode while we run).
+// While V-Sync paces the game, look at the median time between frames over a couple of seconds:
+// if it is clearly not one game frame, stop using V-Sync. The median ignores the odd slow frame,
+// so occasional slowdowns don't trigger this; a game that can't keep up at all does, and is
+// better off with timer-based pacing anyway (it keeps the game speed and the audio right).
+// ------------------------------------------------------------------------------------------------
+class VsyncCheck
+{
+public:
+    void reset() { count = 0; last = 0; }
+
+    // Call once per frame while V-Sync is on. Returns false when V-Sync should be abandoned.
+    bool frame_ok(int fps)
+    {
+        const Uint64 now = SDL_GetPerformanceCounter();
+        if (last != 0)
+        {
+            samples[count++] = double(now - last) * 1000.0 / double(SDL_GetPerformanceFrequency());
+            if (count == SAMPLES)
+            {
+                count = 0;
+                std::nth_element(samples, samples + SAMPLES / 2, samples + SAMPLES);
+                const double median   = samples[SAMPLES / 2];
+                const double expected = 1000.0 / fps;
+                if (median < expected * 0.9 || median > expected * 1.1)
+                {
+                    SDL_Log("V-Sync frames take %.1fms, expected %.1fms for %dfps: using timer-based frame pacing",
+                            median, expected, fps);
+                    last = 0;
+                    return false;
+                }
+            }
+        }
+        last = now;
+        return true;
+    }
+
+private:
+    static const int SAMPLES = 121;
+    double samples[SAMPLES];
+    int count = 0;
+    Uint64 last = 0;
+};
+
 static void main_loop()
 {
     // FPS Counter (If Enabled)
@@ -281,6 +331,8 @@ static void main_loop()
     // General Frame Timing
     bool vsync = use_vsync();
     int vsync_fps = config.fps;         // Frame rate the V-Sync decision was made for
+    int vsync_gen = video.renderer_generation;  // Renderer the decision was made for
+    VsyncCheck vsync_check;
     Timer frame_time;
     int t;                              // Actual timing of tick in ms as measured by SDL (ms)
     double deltatime  = 0;              // Time we want an entire frame to take (ms)
@@ -288,11 +340,14 @@ static void main_loop()
 
     while (state != STATE_QUIT)
     {
-        // Frame rate changed in the menu: re-evaluate V-Sync
-        if (config.fps != vsync_fps)
+        // Frame rate changed, or the video was restarted (a new GL context starts with V-Sync
+        // on): decide again, and set the new context's swap interval to match.
+        if (config.fps != vsync_fps || video.renderer_generation != vsync_gen)
         {
             vsync     = use_vsync();
             vsync_fps = config.fps;
+            vsync_gen = video.renderer_generation;
+            vsync_check.reset();
         }
 
         frame_time.start();
@@ -306,6 +361,12 @@ static void main_loop()
         // Fill SDL Audio Buffer For Callback
         audio.tick();
         
+        if (vsync && !vsync_check.frame_ok(config.fps))
+        {
+            SDL_GL_SetSwapInterval(0);
+            vsync = false;
+        }
+
         // Calculate Timings. Cap Frame Rate. Note this might be trumped by V-Sync
         if (!vsync)
         {
@@ -371,6 +432,7 @@ static bool parse_command_line(int argc, char* argv[])
 // ------------------------------------------------------------------------------------------------
 
 static std::string android_data_dir;
+static std::string android_last_report;   // How the previous session ended, if abnormally
 
 // Copy an APK asset to the working directory, unless a copy already exists.
 static void android_install_asset(const char* name)
@@ -417,6 +479,7 @@ static void android_prepare_data_dir()
         return;
     }
     android_data_dir = dir;
+    android_last_report = crashlog::init();
     SDL_Log("CannonBall data directory: %s", dir);
 
     mkdir("res", 0755);
@@ -498,6 +561,16 @@ int main(int argc, char* argv[])
         std::cerr << "SDL Initialization Failed: " << SDL_GetError() << std::endl;
         return 1;
     }
+
+#ifdef __ANDROID__
+    crashlog::watch_app_events();
+    if (!android_last_report.empty())
+    {
+        const std::string msg = android_last_report +
+            "\n\nThis report is also saved as " + android_data_dir + "/last-crash.txt";
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "CannonBall", msg.c_str(), NULL);
+    }
+#endif
 
     // Load patched widescreen tilemaps
     if (!omusic.load_widescreen_map(config.data.res_path))
