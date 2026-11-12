@@ -134,6 +134,7 @@ void Menu::populate_for_pc()
 #if defined(WITH_OPENGL) || defined(WITH_OPENGLES)
     menu_video.push_back(ENTRY_SMOOTHING);
 #endif
+    menu_video.push_back(ENTRY_FPSCOUNT);
     menu_video.push_back(ENTRY_BACK);
 
     menu_sound.push_back(ENTRY_MUTE);
@@ -694,6 +695,13 @@ void Menu::tick_menu()
                     config.video.scale = 1;
                 restart_video();
             }
+            else if (SELECTED(ENTRY_FPSCOUNT))
+            {
+                // Also shows the timing readout (see main_loop in main.cpp)
+                config.video.fps_count ^= 1;
+                if (!config.video.fps_count)
+                    cannonball::perf_text[0] = 0;
+            }
             else if (SELECTED(ENTRY_SMOOTHING))
             {
 #ifdef WITH_OPENGLES
@@ -921,6 +929,7 @@ void Menu::refresh_menu()
             else if (SELECTED(ENTRY_SCALE))         set_menu_text(ENTRY_SCALE, Utils::to_string(config.video.scale) + "X");
             else if (SELECTED(ENTRY_HIRES))         set_menu_text(ENTRY_HIRES, config.video.hires ? "ON" : "OFF");
             else if (SELECTED(ENTRY_FPS))           set_menu_text(ENTRY_FPS, FPS_LABELS[config.video.fps]);
+            else if (SELECTED(ENTRY_FPSCOUNT))      set_menu_text(ENTRY_FPSCOUNT, config.video.fps_count ? "ON" : "OFF");
             else if (SELECTED(ENTRY_SMOOTHING))     set_menu_text(ENTRY_SMOOTHING, SMOOTHING_LABELS[std::max(0, std::min(config.video.filtering, 7))]);
             else if (SELECTED(ENTRY_SCANLINES))     set_menu_text(ENTRY_SCANLINES, config.video.scanlines ? Utils::to_string(config.video.scanlines) +"%": "OFF");
         }

@@ -276,6 +276,7 @@ bool Config::save()
     pt_config.put("video.widescreen",         video.widescreen);
     pt_config.put("video.hires",              video.hires);
     pt_config.put("video.filtering",          video.filtering);
+    pt_config.put("video.fps_counter",        video.fps_count);
 
     pt_config.put("sound.enable",             sound.enabled);
     pt_config.put("sound.advertise",          sound.advertise);
