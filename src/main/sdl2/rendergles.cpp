@@ -10,6 +10,7 @@
 #include <assert.h>
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include "rendergles.hpp"
 #include "frontend/config.hpp"
@@ -171,25 +172,40 @@ static const char* fragment_shader_sharp =
 // xBR level 2 (Hyllian's "scale by rules" pixel-art scaler), written for GLSL ES 1.00.
 // Finds diagonal and shallow/steep edges in the 5x5 neighbourhood of each source pixel and
 // cuts its corners along them, so sloped edges come out smooth instead of stair-stepped,
-// while flat areas and dithering stay sharp. Drawn into an off-screen texture at a whole-number
-// scale, which the sharp bilinear shader then fits to the screen.
+// while flat areas and dithering stay sharp.
+//
+// Many TV-stick GPUs (Mali-400/450, for example) have no high-precision float in fragment
+// shaders, so texture positions worked out there are only good to about a quarter of a source
+// pixel - enough to read the wrong neighbours. So this is done in two passes that don't need it:
+//
+//   1. "Rules", at the source resolution (one fragment per source pixel, where a quarter-pixel
+//      error still lands in the right pixel): decide which corners of each pixel to cut, and
+//      how, and store that as four small numbers in an RGBA texture.
+//   2. "Blend", into an off-screen texture a whole number of times larger: cut the corners.
+//      Every texture position here comes straight from the vertex shader (sampled at full
+//      precision even on those GPUs), including the position inside the source pixel, which is
+//      looked up in a small repeating ramp texture instead of being calculated.
+//
+// The sharp bilinear shader then fits the result to the screen.
 //
 // Neighbourhood:      A1 B1 C1
 //                  A0  A  B  C C4
 //                  D0  D  E  F F4
 //                  G0  G  H  I I4
 //                     G5 H5 I5
-static const char* vertex_shader_xbr =
+//
+// Each vec4 component handles one corner of E: x bottom-right, y top-right, z top-left,
+// w bottom-left.
+
+static const char* vertex_shader_xbr_rules =
    "attribute vec2 VertexCoord;\n"
    "attribute vec2 TexCoord;\n"
    "uniform mat4 MVPMatrix;\n"
    "uniform vec2 TextureSize;\n"
-   "varying vec2 pix;\n"
    "varying vec4 t1, t2, t3, t4, t5, t6, t7;\n"
    "void main() {\n"
    "   gl_Position = MVPMatrix * vec4(VertexCoord, 0.0, 1.0);\n"
    "   vec2 tc = TexCoord;\n"
-   "   pix = tc * TextureSize;\n"
    "   float dx = 1.0 / TextureSize.x;\n"
    "   float dy = 1.0 / TextureSize.y;\n"
    "   t1 = tc.xxxy + vec4(-dx, 0.0, dx, -2.0 * dy);\n"   // A1 B1 C1
@@ -201,52 +217,39 @@ static const char* vertex_shader_xbr =
    "   t7 = tc.xyyy + vec4( 2.0 * dx, -dy, 0.0, dy);\n"   // C4 F4 I4
    "}";
 
-static const char* fragment_shader_xbr =
-   FRAG_PRECISION
+// Output per corner: edge (1) + shallow edge (2) + steep edge (4) + blend towards F rather
+// than H (8), divided by 255 so it survives the 8-bit texture exactly.
+static const char* fragment_shader_xbr_rules =
+   "precision mediump float;\n"
    "uniform sampler2D Texture;\n"
-   "uniform float Delta;\n"   // width of the blended edge, in source pixels (1 / scale)
-   "varying vec2 pix;\n"
    "varying vec4 t1, t2, t3, t4, t5, t6, t7;\n"
    "const vec3 Y = vec3(0.2126, 0.7152, 0.0722) * 48.0;\n"
    "const float EQ_THRESHOLD = 15.0;\n"
    "const float LV2_COEFFICIENT = 2.0;\n"
-   "const vec4 Ao = vec4( 1.0, -1.0, -1.0,  1.0);\n"
-   "const vec4 Bo = vec4( 1.0,  1.0, -1.0, -1.0);\n"
-   "const vec4 Co = vec4( 1.5,  0.5, -0.5,  0.5);\n"
-   "const vec4 Bx = vec4( 0.5,  2.0, -0.5, -2.0);\n"
-   "const vec4 Cx = vec4( 1.0,  1.0, -0.5,  0.0);\n"
-   "const vec4 By = vec4( 2.0,  0.5, -2.0, -0.5);\n"
-   "const vec4 Cy = vec4( 2.0,  0.0, -1.0,  0.5);\n"
-   "vec4 luma(vec3 a, vec3 b, vec3 c, vec3 d) { return vec4(dot(Y, a), dot(Y, b), dot(Y, c), dot(Y, d)); }\n"
+   "float lum(vec2 p) { return dot(Y, texture2D(Texture, p).rgb); }\n"
    "vec4 df(vec4 a, vec4 b) { return abs(a - b); }\n"
    "vec4 eq(vec4 a, vec4 b) { return step(df(a, b), vec4(EQ_THRESHOLD - 0.001)); }\n"
    "vec4 ne(vec4 a, vec4 b) { return vec4(notEqual(a, b)); }\n"
-   "float cdf(vec3 a, vec3 b) { vec3 d = abs(a - b); return d.r + d.g + d.b; }\n"
    "vec4 wd(vec4 a, vec4 b, vec4 c, vec4 d, vec4 e, vec4 f, vec4 g, vec4 h) {\n"
    "   return df(a, b) + df(a, c) + df(d, e) + df(d, f) + 4.0 * df(g, h);\n"
    "}\n"
    "void main() {\n"
-   "   vec2 fp = fract(pix);\n"
-   "   vec3 A1 = texture2D(Texture, t1.xw).rgb, B1 = texture2D(Texture, t1.yw).rgb, C1 = texture2D(Texture, t1.zw).rgb;\n"
-   "   vec3 A  = texture2D(Texture, t2.xw).rgb, B  = texture2D(Texture, t2.yw).rgb, C  = texture2D(Texture, t2.zw).rgb;\n"
-   "   vec3 D  = texture2D(Texture, t3.xw).rgb, E  = texture2D(Texture, t3.yw).rgb, F  = texture2D(Texture, t3.zw).rgb;\n"
-   "   vec3 G  = texture2D(Texture, t4.xw).rgb, H  = texture2D(Texture, t4.yw).rgb, I  = texture2D(Texture, t4.zw).rgb;\n"
-   "   vec3 G5 = texture2D(Texture, t5.xw).rgb, H5 = texture2D(Texture, t5.yw).rgb, I5 = texture2D(Texture, t5.zw).rgb;\n"
-   "   vec3 A0 = texture2D(Texture, t6.xy).rgb, D0 = texture2D(Texture, t6.xz).rgb, G0 = texture2D(Texture, t6.xw).rgb;\n"
-   "   vec3 C4 = texture2D(Texture, t7.xy).rgb, F4 = texture2D(Texture, t7.xz).rgb, I4 = texture2D(Texture, t7.xw).rgb;\n"
-   // Each vec4 component handles one corner of E: x bottom-right, y top-right, z top-left, w bottom-left.
-   "   vec4 b = luma(B, D, H, F);\n"
-   "   vec4 c = luma(C, A, G, I);\n"
-   "   vec4 e = vec4(dot(Y, E));\n"
+   "   float A1 = lum(t1.xw), B1 = lum(t1.yw), C1 = lum(t1.zw);\n"
+   "   float A  = lum(t2.xw), B  = lum(t2.yw), C  = lum(t2.zw);\n"
+   "   float D  = lum(t3.xw), E  = lum(t3.yw), F  = lum(t3.zw);\n"
+   "   float G  = lum(t4.xw), H  = lum(t4.yw), I  = lum(t4.zw);\n"
+   "   float G5 = lum(t5.xw), H5 = lum(t5.yw), I5 = lum(t5.zw);\n"
+   "   float A0 = lum(t6.xy), D0 = lum(t6.xz), G0 = lum(t6.xw);\n"
+   "   float C4 = lum(t7.xy), F4 = lum(t7.xz), I4 = lum(t7.xw);\n"
+   "   vec4 b = vec4(B, D, H, F);\n"
+   "   vec4 c = vec4(C, A, G, I);\n"
+   "   vec4 e = vec4(E);\n"
    "   vec4 d = b.yzwx, f = b.wxyz, h = b.zwxy;\n"
    "   vec4 g = c.zwxy, i = c.wxyz;\n"
-   "   vec4 i4 = luma(I4, C1, A0, G5);\n"
-   "   vec4 i5 = luma(I5, C4, A1, G0);\n"
-   "   vec4 h5 = luma(H5, F4, B1, D0);\n"
+   "   vec4 i4 = vec4(I4, C1, A0, G5);\n"
+   "   vec4 i5 = vec4(I5, C4, A1, G0);\n"
+   "   vec4 h5 = vec4(H5, F4, B1, D0);\n"
    "   vec4 f4 = h5.yzwx;\n"
-   "   vec4 fx      = Ao * fp.y + Bo * fp.x;\n"
-   "   vec4 fx_left = Ao * fp.y + Bx * fp.x;\n"
-   "   vec4 fx_up   = Ao * fp.y + By * fp.x;\n"
    "   vec4 lv0 = ne(e, f) * ne(e, h);\n"
    "   vec4 lv1 = lv0 * max(max((1.0 - eq(f, b)) * (1.0 - eq(f, c)), (1.0 - eq(h, d)) * (1.0 - eq(h, g))),\n"
    "                        max(eq(e, i) * max((1.0 - eq(f, f4)) * (1.0 - eq(f, i4)), (1.0 - eq(h, h5)) * (1.0 - eq(h, i5))),\n"
@@ -256,11 +259,63 @@ static const char* fragment_shader_xbr =
    "   vec4 edr      = vec4(lessThan(wd(e, c, g, i, h5, f4, h, f), wd(h, d, i5, f, i4, b, e, i))) * lv1;\n"
    "   vec4 edr_left = vec4(lessThanEqual(LV2_COEFFICIENT * df(f, g), df(h, c))) * lv2_left * edr;\n"
    "   vec4 edr_up   = vec4(lessThanEqual(LV2_COEFFICIENT * df(h, c), df(f, g))) * lv2_up * edr;\n"
+   "   vec4 px = vec4(lessThanEqual(df(e, f), df(e, h)));\n"
+   "   gl_FragColor = (edr + 2.0 * edr_left + 4.0 * edr_up + 8.0 * px) / 255.0;\n"
+   "}";
+
+static const char* vertex_shader_xbr_blend =
+   "attribute vec2 VertexCoord;\n"
+   "attribute vec2 TexCoord;\n"
+   "uniform mat4 MVPMatrix;\n"
+   "uniform vec2 TextureSize;\n"
+   "varying vec2 tE, tB, tD, tF, tH, tRamp;\n"
+   "void main() {\n"
+   "   gl_Position = MVPMatrix * vec4(VertexCoord, 0.0, 1.0);\n"
+   "   vec2 tc = TexCoord;\n"
+   "   vec2 d = 1.0 / TextureSize;\n"
+   "   tE = tc;\n"
+   "   tB = tc - vec2(0.0, d.y);\n"
+   "   tD = tc - vec2(d.x, 0.0);\n"
+   "   tF = tc + vec2(d.x, 0.0);\n"
+   "   tH = tc + vec2(0.0, d.y);\n"
+   "   tRamp = tc * TextureSize;\n"           // one ramp repeat per source pixel
+   "}";
+
+static const char* fragment_shader_xbr_blend =
+   "precision mediump float;\n"
+   "uniform sampler2D Texture;\n"             // game image
+   "uniform sampler2D Rules;\n"               // pass 1 output
+   "uniform sampler2D Ramp;\n"                // r, g = position inside the pixel, 0 to 1
+   "uniform float Delta;\n"                   // width of the blended edge, in source pixels
+   "varying vec2 tE, tB, tD, tF, tH, tRamp;\n"
+   "const vec4 Ao = vec4( 1.0, -1.0, -1.0,  1.0);\n"
+   "const vec4 Bo = vec4( 1.0,  1.0, -1.0, -1.0);\n"
+   "const vec4 Co = vec4( 1.5,  0.5, -0.5,  0.5);\n"
+   "const vec4 Bx = vec4( 0.5,  2.0, -0.5, -2.0);\n"
+   "const vec4 Cx = vec4( 1.0,  1.0, -0.5,  0.0);\n"
+   "const vec4 By = vec4( 2.0,  0.5, -2.0, -0.5);\n"
+   "const vec4 Cy = vec4( 2.0,  0.0, -1.0,  0.5);\n"
+   "float cdf(vec3 a, vec3 b) { vec3 d = abs(a - b); return d.r + d.g + d.b; }\n"
+   "void main() {\n"
+   "   vec3 E = texture2D(Texture, tE).rgb;\n"
+   "   vec3 B = texture2D(Texture, tB).rgb;\n"
+   "   vec3 D = texture2D(Texture, tD).rgb;\n"
+   "   vec3 F = texture2D(Texture, tF).rgb;\n"
+   "   vec3 H = texture2D(Texture, tH).rgb;\n"
+   "   vec2 fp = texture2D(Ramp, tRamp).rg;\n"
+   // Unpack the four flags per corner (whole numbers 0-15).
+   "   vec4 r = floor(texture2D(Rules, tE) * 255.0 + 0.5);\n"
+   "   vec4 px = step(8.0, r);       r -= 8.0 * px;\n"
+   "   vec4 edr_up = step(4.0, r);   r -= 4.0 * edr_up;\n"
+   "   vec4 edr_left = step(2.0, r); r -= 2.0 * edr_left;\n"
+   "   vec4 edr = r;\n"
+   "   vec4 fx      = Ao * fp.y + Bo * fp.x;\n"
+   "   vec4 fx_left = Ao * fp.y + Bx * fp.x;\n"
+   "   vec4 fx_up   = Ao * fp.y + By * fp.x;\n"
    "   vec4 deltaL = Delta * vec4(0.5, 1.0, 0.5, 1.0);\n"
    "   vec4 fx45 = edr      * clamp(0.5 + (fx      - Co) / Delta,       0.0, 1.0);\n"
    "   vec4 fx30 = edr_left * clamp(0.5 + (fx_left - Cx) / deltaL,      0.0, 1.0);\n"
    "   vec4 fx60 = edr_up   * clamp(0.5 + (fx_up   - Cy) / deltaL.yxwz, 0.0, 1.0);\n"
-   "   vec4 px = vec4(lessThanEqual(df(e, f), df(e, h)));\n"
    "   vec4 m = max(max(fx30, fx60), fx45);\n"
    "   vec3 res1 = mix(E, mix(H, F, px.x), m.x);\n"
    "   vec3 res2 = mix(E, mix(F, B, px.y), m.y);\n"
@@ -295,8 +350,10 @@ Render::Render()
     overlay_a_position = overlay_a_texcoord = -1;
     overlay_tex_w = overlay_tex_h = 0;
     smoothing = SMOOTH_OFF;
+    frag_highp = true;
     xbr_program = fbo = fbo_texture = 0;
-    xbr_a_position = xbr_a_texcoord = -1;
+    rules_program = rules_fbo = rules_texture = ramp_texture = 0;
+    xbr_a_position = xbr_a_texcoord = rules_a_position = rules_a_texcoord = -1;
     fbo_width = fbo_height = 0;
     screen_fbo = 0;
 }
@@ -403,6 +460,13 @@ bool Render::init(int src_width, int src_height,
    
     // Smoothing mode. xBR draws into an off-screen texture at a whole-number scale first.
     smoothing = std::max(0, std::min(config.video.filtering, (int) SMOOTH_XBR));
+
+    // Some GPUs (Mali-400/450, in many TV sticks) have no high-precision float in fragment
+    // shaders, which the sharp bilinear shader's position maths needs at large sizes.
+    GLint range[2] = { 0, 0 }, precision = 0;
+    glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT, range, &precision);
+    frag_highp = precision > 0;
+
     if (smoothing == SMOOTH_XBR && !init_xbr())
         smoothing = SMOOTH_SHARP;
 
@@ -502,9 +566,11 @@ bool Render::init(int src_width, int src_height,
 
     if (xbr_program)
     {
-        // Same quad, but not flipped: the image's top row lands in the off-screen texture's
-        // first row, which is where the final pass reads it from.
+        // Same quad, but not flipped: the image's top row lands in the off-screen textures'
+        // first row, which is where the next pass reads it from.
         SetOrtho(proj, -0.5f, +0.5f, -0.5f, +0.5f, -1.0f, 1.0f, 1, 1);
+        glUseProgram(rules_program);
+        glUniformMatrix4fv(glGetUniformLocation(rules_program, "MVPMatrix"), 1, GL_FALSE, &proj[0][0]); SHOW_ERROR
         glUseProgram(xbr_program);
         glUniformMatrix4fv(glGetUniformLocation(xbr_program, "MVPMatrix"), 1, GL_FALSE, &proj[0][0]); SHOW_ERROR
         glUseProgram(shader.program);
@@ -552,11 +618,40 @@ void Render::bind_quad(GLint a_position, GLint a_texcoord)
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers[2]); SHOW_ERROR
 }
 
-// Set up the xBR pass: its shader, and an off-screen texture a whole number of times the game
-// image's size for it to draw into. Returns false (and leaves nothing behind) if the GPU
-// can't do it, in which case the caller falls back to sharp bilinear.
+// Make a texture for one of the xBR passes to draw into, with a framebuffer around it.
+// Returns false if the GPU can't draw into it.
+static bool make_target(int w, int h, GLint filter, GLuint* tex, GLuint* fb)
+{
+    glGenTextures(1, tex);
+    glBindTexture(GL_TEXTURE_2D, *tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+
+    GLint previous = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
+    glGenFramebuffers(1, fb);
+    glBindFramebuffer(GL_FRAMEBUFFER, *fb);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *tex, 0);
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, previous);
+
+    if (status != GL_FRAMEBUFFER_COMPLETE)
+        SDL_Log("xBR off-screen buffer %dx%d unavailable (0x%x)", w, h, status);
+    return status == GL_FRAMEBUFFER_COMPLETE;
+}
+
+// Set up xBR (see the shaders above): both passes' shaders, the textures they draw into, and
+// the ramp texture. Returns false (and leaves nothing behind) if the GPU can't do it, in which
+// case the caller falls back to sharp bilinear.
 bool Render::init_xbr()
 {
+    // Worth knowing when a GPU misbehaves (adb logcat).
+    SDL_Log("GPU: %s / %s; fragment highp: %s", (const char*) glGetString(GL_VENDOR),
+            (const char*) glGetString(GL_RENDERER), frag_highp ? "yes" : "no");
+
     // As large a whole-number scale as fits the screen, but at least 2 (or there is nothing to
     // smooth) and at most 3, which keeps the cost reasonable on slower GPUs such as TV sticks.
     const int fit = std::min(dst_width / src_width, dst_height / src_height);
@@ -569,43 +664,73 @@ bool Render::init_xbr()
     if (fbo_width > max_size || fbo_height > max_size)
         return false;
 
-    xbr_program = CreateProgram(vertex_shader_xbr, fragment_shader_xbr);
-    if (!xbr_program)
+    rules_program = CreateProgram(vertex_shader_xbr_rules, fragment_shader_xbr_rules);
+    xbr_program   = CreateProgram(vertex_shader_xbr_blend, fragment_shader_xbr_blend);
+    if (!rules_program || !xbr_program)
     {
-        SDL_Log("xBR shader unavailable, using sharp bilinear");
+        SDL_Log("xBR shaders unavailable, using sharp bilinear");
+        free_xbr();
         return false;
     }
+
+    const float tex_size[2] = { (float) src_width, (float) src_height };
+
+    rules_a_position = glGetAttribLocation(rules_program, "VertexCoord");
+    rules_a_texcoord = glGetAttribLocation(rules_program, "TexCoord");
+    glUseProgram(rules_program);
+    glUniform1i(glGetUniformLocation(rules_program, "Texture"), 0);
+    glUniform2fv(glGetUniformLocation(rules_program, "TextureSize"), 1, tex_size);
+
     xbr_a_position = glGetAttribLocation(xbr_program, "VertexCoord");
     xbr_a_texcoord = glGetAttribLocation(xbr_program, "TexCoord");
     glUseProgram(xbr_program);
     glUniform1i(glGetUniformLocation(xbr_program, "Texture"), 0);
-    const float tex_size[2] = { (float) src_width, (float) src_height };
+    glUniform1i(glGetUniformLocation(xbr_program, "Rules"), 1);
+    glUniform1i(glGetUniformLocation(xbr_program, "Ramp"), 2);
     glUniform2fv(glGetUniformLocation(xbr_program, "TextureSize"), 1, tex_size);
     glUniform1f(glGetUniformLocation(xbr_program, "Delta"), 1.0f / k);
 
     // The window's own framebuffer isn't always 0 (iOS, for one), so remember it.
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &screen_fbo);
 
-    glGenTextures(1, &fbo_texture);
-    glBindTexture(GL_TEXTURE_2D, fbo_texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, fbo_width, fbo_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-
-    glGenFramebuffers(1, &fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fbo_texture, 0);
-    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    glBindFramebuffer(GL_FRAMEBUFFER, screen_fbo);
-
-    if (status != GL_FRAMEBUFFER_COMPLETE)
+    if (!make_target(src_width, src_height, GL_NEAREST, &rules_texture, &rules_fbo) ||
+        !make_target(fbo_width, fbo_height, GL_LINEAR, &fbo_texture, &fbo))
     {
-        SDL_Log("xBR off-screen buffer unavailable (0x%x), using sharp bilinear", status);
         free_xbr();
         return false;
     }
+
+    // Ramp: a RAMP x RAMP tile whose red and green rise from 0 to 1 across it, repeated once
+    // per source pixel, so the sampler works out the position inside each pixel.
+    // (RAMP is a power of two: GLES 2 only repeats power-of-two textures.)
+    const int RAMP = 64;
+    std::vector<uint8_t> ramp(RAMP * RAMP * 4);
+    for (int y = 0; y < RAMP; y++)
+    {
+        for (int x = 0; x < RAMP; x++)
+        {
+            uint8_t* p = &ramp[(y * RAMP + x) * 4];
+            p[0] = (uint8_t) ((x + 0.5f) * 255.0f / RAMP + 0.5f);
+            p[1] = (uint8_t) ((y + 0.5f) * 255.0f / RAMP + 0.5f);
+            p[2] = 0;
+            p[3] = 255;
+        }
+    }
+    glGenTextures(1, &ramp_texture);
+    glBindTexture(GL_TEXTURE_2D, ramp_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, RAMP, RAMP, 0, GL_RGBA, GL_UNSIGNED_BYTE, &ramp[0]);
+
+    // The blend pass reads the rules on unit 1 and the ramp on unit 2. Nothing else uses those
+    // units, so they stay bound.
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, rules_texture);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, ramp_texture);
+    glActiveTexture(GL_TEXTURE0);
 
     SDL_Log("xBR smoothing at %dx (%dx%d)", k, fbo_width, fbo_height);
     return true;
@@ -613,10 +738,15 @@ bool Render::init_xbr()
 
 void Render::free_xbr()
 {
-    if (fbo)         glDeleteFramebuffers(1, &fbo);
-    if (fbo_texture) glDeleteTextures(1, &fbo_texture);
-    if (xbr_program) glDeleteProgram(xbr_program);
-    fbo = fbo_texture = xbr_program = 0;
+    if (fbo)           glDeleteFramebuffers(1, &fbo);
+    if (fbo_texture)   glDeleteTextures(1, &fbo_texture);
+    if (rules_fbo)     glDeleteFramebuffers(1, &rules_fbo);
+    if (rules_texture) glDeleteTextures(1, &rules_texture);
+    if (ramp_texture)  glDeleteTextures(1, &ramp_texture);
+    if (rules_program) glDeleteProgram(rules_program);
+    if (xbr_program)   glDeleteProgram(xbr_program);
+    fbo = fbo_texture = rules_fbo = rules_texture = ramp_texture = 0;
+    rules_program = xbr_program = 0;
 }
 
 // Draw the on-screen touch controls over the whole screen, then restore the game state.
@@ -691,7 +821,9 @@ void Render::gles2_init_shaders (unsigned texture_width, unsigned texture_height
 	// Load custom shaders
    	float input_size[2], output_size[2], texture_size[2];
 	
-	const bool sharp = !scanlines && (smoothing == SMOOTH_SHARP || smoothing == SMOOTH_XBR);
+	// After xBR, the image is already 2-3x; without high precision, a plain bilinear fit to
+	// the screen is the safer choice there.
+	const bool sharp = !scanlines && (smoothing == SMOOTH_SHARP || (smoothing == SMOOTH_XBR && frag_highp));
 
 	if (scanlines)
 		shader.program = CreateProgram(vertex_shader_scanlines, fragment_shader_scanlines);
@@ -870,14 +1002,21 @@ void Render::draw_frame(uint16_t* pixels)
 
     if (xbr_program)
     {
-        // Pass 1: xBR from the game image into the off-screen texture.
+        // Pass 1: decide the corners, at the game's resolution.
+        glBindFramebuffer(GL_FRAMEBUFFER, rules_fbo);
+        glViewport(0, 0, src_width, src_height);
+        glUseProgram(rules_program);
+        bind_quad(rules_a_position, rules_a_texcoord);
+        glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, 0); SHOW_ERROR
+
+        // Pass 2: draw them, scaled up, into the off-screen texture.
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glViewport(0, 0, fbo_width, fbo_height);
         glUseProgram(xbr_program);
         bind_quad(xbr_a_position, xbr_a_texcoord);
         glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, 0); SHOW_ERROR
 
-        // Pass 2: fit that to the screen.
+        // Pass 3: fit that to the screen.
         glBindFramebuffer(GL_FRAMEBUFFER, screen_fbo);
         glViewport(screen_xoff, screen_yoff, dst_width, dst_height);
         glUseProgram(shader.program);

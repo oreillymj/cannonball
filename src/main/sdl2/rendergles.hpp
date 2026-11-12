@@ -81,7 +81,12 @@ private:
    // Smoothing (config.video.filtering)
    enum { SMOOTH_OFF, SMOOTH_BILINEAR, SMOOTH_SHARP, SMOOTH_XBR };
    int    smoothing;
-   GLuint xbr_program;              // xBR pass, drawn into fbo_texture
+   bool   frag_highp;               // fragment shaders support highp float
+   GLuint rules_program;            // xBR pass 1, drawn into rules_texture (game resolution)
+   GLint  rules_a_position, rules_a_texcoord;
+   GLuint rules_fbo, rules_texture;
+   GLuint ramp_texture;             // position inside a source pixel, for pass 2
+   GLuint xbr_program;              // xBR pass 2, drawn into fbo_texture
    GLint  xbr_a_position, xbr_a_texcoord;
    GLuint fbo, fbo_texture;
    int    fbo_width, fbo_height;
