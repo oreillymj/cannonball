@@ -361,6 +361,33 @@ static const char* fragment_shader_soft =
    "   gl_FragColor = vec4(c / (1.0 + 2.0 * (Weight.x + Weight.y)), 1.0);\n"
    "}";
 
+// Palette lookup. The game draws colour indices (13 bits: 4096 palette entries, then their
+// shadow versions). Converting them to colours on the CPU and uploading 4 bytes per pixel was
+// a large part of each frame's cost on slow devices. Instead the indices are uploaded as they
+// are, 2 bytes per pixel (low byte as luminance, high byte as alpha), and this pass looks each
+// one up in the palette texture: the low byte picks the column, the high byte the row.
+// It draws at the game's resolution into 'texture', so every pass after it is unchanged.
+static const char* vertex_shader_palette =
+   "attribute vec2 VertexCoord;\n"
+   "attribute vec2 TexCoord;\n"
+   "uniform mat4 MVPMatrix;\n"
+   "varying vec2 t;\n"
+   "void main() {\n"
+   "   gl_Position = MVPMatrix * vec4(VertexCoord, 0.0, 1.0);\n"
+   "   t = TexCoord;\n"
+   "}";
+
+static const char* fragment_shader_palette =
+   "precision mediump float;\n"
+   "uniform sampler2D Indices;\n"
+   "uniform sampler2D Palette;\n"
+   "varying vec2 t;\n"
+   "void main() {\n"
+   "   vec2 i = texture2D(Indices, t).ra;\n"   // (low byte, high byte), each 0..1
+   "   gl_FragColor = texture2D(Palette, i * vec2(255.0 / 256.0, 255.0 / 32.0)\n"
+   "                                     + vec2(0.5 / 256.0, 0.5 / 32.0));\n"
+   "}";
+
 const GLfloat vertices[] =
 {
 	-0.5f, -0.5f, 0.0f,
@@ -393,6 +420,8 @@ Render::Render()
     xbr_a_position = xbr_a_texcoord = rules_a_position = rules_a_texcoord = -1;
     fbo_width = fbo_height = 0;
     screen_fbo = 0;
+    index_texture = palette_texture = pal_program = pal_fbo = 0;
+    pal_a_position = pal_a_texcoord = -1;
 }
 
 Render::~Render()
@@ -407,6 +436,7 @@ void Render::disable()
 
     free_xbr();
     free_soft();
+    free_gpu_palette();
     glDeleteProgram(shader.program);
     glDeleteBuffers(3, buffers); SHOW_ERROR
     glDeleteTextures(1, &texture); SHOW_ERROR
@@ -533,21 +563,26 @@ bool Render::init(int src_width, int src_height,
 
     glViewport(screen_xoff, screen_yoff, dst_width, dst_height);
 
-    // Initalize Texture ID
-    glGenTextures(1, &texture);
-
     // ---------- Screen texture setup  ------------------
     // xBR and soft need the exact source pixels; bilinear and sharp bilinear blend them.
     const GLint param = (smoothing == SMOOTH_BILINEAR || smoothing == SMOOTH_SHARP) ? GL_LINEAR : GL_NEAREST;
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, param);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, param);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_BGRA_EXT,
-		src_width, src_height, 0,
-		GL_BGRA_EXT, GL_UNSIGNED_BYTE,
-		NULL); SHOW_ERROR
+
+    // Normally the GPU fills 'texture' from the colour indices (see the palette shaders). If it
+    // can't, the CPU converts each frame to colours and uploads them into it instead.
+    if (!init_gpu_palette(param))
+    {
+        SDL_Log("Palette lookup on the CPU");
+        glGenTextures(1, &texture);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, param);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, param);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_BGRA_EXT,
+            src_width, src_height, 0,
+            GL_BGRA_EXT, GL_UNSIGNED_BYTE,
+            NULL); SHOW_ERROR
+    }
   
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); // clear screen and depth buffer
     
@@ -601,7 +636,9 @@ bool Render::init(int src_width, int src_height,
     // Set the projection matrix
     SetOrtho(proj, -0.5f, +0.5f, +0.5f, -0.5f, -1.0f, 1.0f, 1, 1);
     
-    // Upload the projection matrix to the shader
+    // Upload the projection matrix to the shader (selected first: setting up the other passes
+    // leaves their own program in use)
+    glUseProgram(shader.program);
     glUniformMatrix4fv(shader.u_vp_matrix, 1, GL_FALSE, &proj[0][0]); SHOW_ERROR
 
     if (xbr_program)
@@ -613,6 +650,13 @@ bool Render::init(int src_width, int src_height,
         glUniformMatrix4fv(glGetUniformLocation(rules_program, "MVPMatrix"), 1, GL_FALSE, &proj[0][0]); SHOW_ERROR
         glUseProgram(xbr_program);
         glUniformMatrix4fv(glGetUniformLocation(xbr_program, "MVPMatrix"), 1, GL_FALSE, &proj[0][0]); SHOW_ERROR
+        glUseProgram(shader.program);
+    }
+    if (pal_program)
+    {
+        SetOrtho(proj, -0.5f, +0.5f, -0.5f, +0.5f, -1.0f, 1.0f, 1, 1); // not flipped, as for xBR
+        glUseProgram(pal_program);
+        glUniformMatrix4fv(glGetUniformLocation(pal_program, "MVPMatrix"), 1, GL_FALSE, &proj[0][0]); SHOW_ERROR
         glUseProgram(shader.program);
     }
     if (soft_program)
@@ -838,6 +882,102 @@ void Render::free_soft()
         if (fbo_texture) glDeleteTextures(1, &fbo_texture);
         fbo = fbo_texture = 0;
     }
+}
+
+// Set up the palette lookup (see its shaders above): the index and palette textures, and
+// 'texture' as the target it draws into, filtered with 'filter' for the passes that read it.
+// Returns false (and leaves nothing behind) if the GPU can't do it.
+bool Render::init_gpu_palette(GLint filter)
+{
+    pal_program = CreateProgram(vertex_shader_palette, fragment_shader_palette);
+    if (!pal_program)
+        return false;
+
+    pal_a_position = glGetAttribLocation(pal_program, "VertexCoord");
+    pal_a_texcoord = glGetAttribLocation(pal_program, "TexCoord");
+    glUseProgram(pal_program);
+    glUniform1i(glGetUniformLocation(pal_program, "Indices"), 0);
+    glUniform1i(glGetUniformLocation(pal_program, "Palette"), 3);   // xBR uses units 1 and 2
+
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &screen_fbo);
+    texture = 0;
+    if (!make_target(src_width, src_height, filter, &texture, &pal_fbo))
+    {
+        if (texture) glDeleteTextures(1, &texture);
+        texture = 0;
+        free_gpu_palette();
+        return false;
+    }
+
+    // Rows of 2-byte pixels needn't start on a 4-byte boundary.
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+
+    glGenTextures(1, &index_texture);
+    glBindTexture(GL_TEXTURE_2D, index_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, src_width, src_height, 0,
+                 GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, NULL); SHOW_ERROR
+
+    // The palette stays bound to unit 3; nothing else uses it.
+    glActiveTexture(GL_TEXTURE3);
+    glGenTextures(1, &palette_texture);
+    glBindTexture(GL_TEXTURE_2D, palette_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 32, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL); SHOW_ERROR
+    glActiveTexture(GL_TEXTURE0);
+
+    palette_dirty_rows = 0xFFFFFFFF;   // send all of it on the first frame
+    SDL_Log("Palette lookup on the GPU");
+    return true;
+}
+
+// Send the palette rows that changed since the last frame to the palette texture.
+void Render::upload_palette()
+{
+    if (!palette_dirty_rows)
+        return;
+
+    glActiveTexture(GL_TEXTURE3);
+    int row = 0;
+    while (row < 32)
+    {
+        if (!(palette_dirty_rows & (1u << row))) { row++; continue; }
+
+        // A run of changed rows: convert them to RGBA bytes and send them together.
+        const int first = row;
+        while (row < 32 && (palette_dirty_rows & (1u << row)))
+            row++;
+
+        for (int i = first * 256; i < row * 256; i++)
+        {
+            const uint32_t c = rgb[i];
+            uint8_t* p = &palette_rgba[i * 4];
+            p[0] = (uint8_t) (c >> Rshift);
+            p[1] = (uint8_t) (c >> Gshift);
+            p[2] = (uint8_t) (c >> Bshift);
+            p[3] = 255;
+        }
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, first, 256, row - first, GL_RGBA, GL_UNSIGNED_BYTE,
+                        &palette_rgba[first * 256 * 4]); SHOW_ERROR
+    }
+    glActiveTexture(GL_TEXTURE0);
+    palette_dirty_rows = 0;
+}
+
+void Render::free_gpu_palette()
+{
+    if (pal_fbo)         glDeleteFramebuffers(1, &pal_fbo);
+    if (index_texture)   glDeleteTextures(1, &index_texture);
+    if (palette_texture) glDeleteTextures(1, &palette_texture);
+    if (pal_program)     glDeleteProgram(pal_program);
+    pal_fbo = index_texture = palette_texture = pal_program = 0;
+    // 'texture' (which the lookup draws into) is deleted with the rest of the renderer.
 }
 
 void Render::free_xbr()
@@ -1087,17 +1227,42 @@ bool Render::finalize_frame()
 
 void Render::draw_frame(uint16_t* pixels)
 {
-    uint32_t* spix = screen_pixels;
+    if (pal_program)
+    {
+        // Upload the colour indices as they are, then look up their colours into 'texture'.
+        upload_palette();
+        glBindTexture(GL_TEXTURE_2D, index_texture);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, src_width, src_height,
+                        GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, pixels); SHOW_ERROR
 
-    // Lookup real RGB value from rgb array for backbuffer
-    for (int i = 0; i < (src_width * src_height); i++)
-        *(spix++) = rgb[*(pixels++)];
+        glBindFramebuffer(GL_FRAMEBUFFER, pal_fbo);
+        glViewport(0, 0, src_width, src_height);
+        glClear(GL_COLOR_BUFFER_BIT); // tiled GPUs then skip reloading the old contents
+        glUseProgram(pal_program);
+        bind_quad(pal_a_position, pal_a_texcoord);
+        glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, 0); SHOW_ERROR
 
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0,	       // target, LOD, xoff, yoff
-            src_width, src_height,                     // texture width, texture height
-            GL_BGRA_EXT,                               // format of pixel data
-            GL_UNSIGNED_BYTE,               	       // data type of pixel data
-            screen_pixels);                            // pointer in image memory
+        // Back to the state the passes below start from.
+        glBindFramebuffer(GL_FRAMEBUFFER, screen_fbo);
+        glViewport(screen_xoff, screen_yoff, dst_width, dst_height);
+        glUseProgram(shader.program);
+        bind_quad(shader.a_position, shader.a_texcoord);
+        glBindTexture(GL_TEXTURE_2D, texture);
+    }
+    else
+    {
+        uint32_t* spix = screen_pixels;
+
+        // Lookup real RGB value from rgb array for backbuffer
+        for (int i = 0; i < (src_width * src_height); i++)
+            *(spix++) = rgb[*(pixels++)];
+
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0,	       // target, LOD, xoff, yoff
+                src_width, src_height,                     // texture width, texture height
+                GL_BGRA_EXT,                               // format of pixel data
+                GL_UNSIGNED_BYTE,               	       // data type of pixel data
+                screen_pixels);                            // pointer in image memory
+    }
 
 #ifdef __ANDROID__
     // Android does not preserve the back buffer between frames, so clear the whole screen

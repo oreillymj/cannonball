@@ -30,6 +30,10 @@ protected:
     // Palette Lookup
     uint32_t rgb[S16_PALETTE_ENTRIES * 2];    // Extended to hold shadow colours
 
+    // Rows of 256 rgb[] entries changed since the renderer last looked (bit n = row n), for
+    // renderers that keep a copy of the palette on the GPU.
+    uint32_t palette_dirty_rows;
+
     uint32_t *screen_pixels;
 
     // Original Screen Width & Height

@@ -98,4 +98,15 @@ private:
    GLuint soft_fbo, soft_texture;
    bool   init_soft();
    void   free_soft();
+
+   // Palette lookup on the GPU: the game's 16-bit colour indices are uploaded as they are and a
+   // first pass turns them into colours in 'texture', which the passes above then read.
+   GLuint index_texture;            // the game image: colour indices, 2 bytes per pixel
+   GLuint palette_texture;          // 256 x 32 colours (the palette, then its shadow colours)
+   GLuint pal_program, pal_fbo;
+   GLint  pal_a_position, pal_a_texcoord;
+   uint8_t palette_rgba[S16_PALETTE_ENTRIES * 2 * 4];
+   bool   init_gpu_palette(GLint filter);
+   void   free_gpu_palette();
+   void   upload_palette();
 };

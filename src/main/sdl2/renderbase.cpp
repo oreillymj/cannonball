@@ -6,6 +6,7 @@ RenderBase::RenderBase()
 {
     surface       = NULL;
     screen_pixels = NULL;
+    palette_dirty_rows = 0xFFFFFFFF;
 
     orig_width  = 0;
     orig_height = 0;
@@ -41,6 +42,7 @@ void RenderBase::convert_palette(uint32_t adr, uint32_t r1, uint32_t g1, uint32_
     uint32_t b = b1 * 8;
 
     rgb[adr] = CURRENT_RGB();
+    palette_dirty_rows |= (1u << (adr >> 8)) | (1u << ((adr + S16_PALETTE_ENTRIES) >> 8));
 
     // Create shadow colours at end of RGB array
     r = r1 * shadow_multi / 31;
