@@ -29,6 +29,10 @@ public:
 
     void init(uint8_t, int32_t, int32_t);
 
+    // Generate this many frames on the next stream_update(), up to one more than init's
+    // sample_freq / fps. Lets the caller alternate sizes to hit a rate fps doesn't divide.
+    void set_frame_size(uint32_t frames);
+
     // Pure virtual function. Denotes virtual class.
     virtual void stream_update() = 0;
 
@@ -58,4 +62,7 @@ private:
 
     // Frames per second
     uint32_t fps; 
+
+    // Largest frame_size the buffer holds
+    uint32_t max_frame_size;
 };

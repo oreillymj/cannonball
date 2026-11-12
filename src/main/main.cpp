@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdio>
 #include <iostream>
 
 // SDL Library
@@ -53,6 +54,7 @@ double cannonball::frame_ms    = 0;
 int    cannonball::frame       = 0;
 bool   cannonball::tick_frame  = true;
 int    cannonball::fps_counter = 0;
+char   cannonball::perf_text[48] = "";
 
 // ------------------------------------------------------------------------------------------------
 // Main Variables and Pointers
@@ -202,11 +204,13 @@ static void tick()
                 if (input.has_pressed(Input::MENU))  state = STATE_INIT_MENU;
             }
 
+            // The sound runs on the audio thread (engine/audio/osoundint.hpp); pausing stops it.
+            osoundint.paused = pause_engine && !input.has_pressed(Input::STEP);
+
             if (!pause_engine || input.has_pressed(Input::STEP))
             {
                 outrun.tick(tick_frame);
                 if (tick_frame) input.frame_done();
-                osoundint.tick();
             }
             else
             {                
@@ -230,9 +234,9 @@ static void tick()
             break;
 
         case STATE_MENU:
+            osoundint.paused = false;
             menu->tick();
             input.frame_done();
-            osoundint.tick();
             break;
 
         case STATE_INIT_MENU:
@@ -254,11 +258,11 @@ static void tick()
 // ------------------------------------------------------------------------------------------------
 // Decide whether V-Sync can pace the game.
 //
-// The engine produces one frame of game logic and audio per displayed frame when V-Sync is used.
-// That only works when the display refreshes at the game's frame rate: on a 50Hz TV (common in
-// Europe), a 120Hz phone or a 144Hz monitor the game and its audio run at the wrong speed, and the
-// audio buffer under- or over-runs (choppy sound). In that case fall back to the timer-based frame
-// pacing, which also adjusts speed to keep the audio buffer level.
+// The engine produces one frame of game logic per displayed frame when V-Sync is used. That only
+// works when the display refreshes at the game's frame rate: on a 50Hz TV (common in Europe), a
+// 120Hz phone or a 144Hz monitor the game runs at the wrong speed. In that case fall back to the
+// timer-based frame pacing. (The sound runs on its own clock on the audio thread, so it is
+// unaffected either way.)
 //
 // Approach from CannonBall-SE (https://github.com/J1mbo/cannonball-se), which only trusts V-Sync
 // when the reported refresh rate equals the configured frame rate.
@@ -343,6 +347,15 @@ static void main_loop()
     double deltatime  = 0;              // Time we want an entire frame to take (ms)
     int deltaintegral = 0;              // Integer version of above
 
+    // Timing readout, shown with the FPS counter: the worst time in the last second for each
+    // part of a frame, in ms. G = game logic, D = drawing the game image (CPU), R = handing it
+    // to the GPU and showing it (includes waiting for V-Sync, so ~16 is normal), F = longest
+    // whole frame (over 17 means a frame was missed), S = longest sound tick in microseconds
+    // (audio thread; 8000 would be a whole tick's worth of time).
+    const double perf_ms = 1000.0 / SDL_GetPerformanceFrequency();
+    double worst_game = 0, worst_draw = 0, worst_gpu = 0, worst_frame = 0;
+    Uint64 last_start = 0;
+
     while (state != STATE_QUIT)
     {
         // Frame rate changed, or the video was restarted (a new GL context starts with V-Sync
@@ -356,16 +369,25 @@ static void main_loop()
         }
 
         frame_time.start();
+        const Uint64 t_start = SDL_GetPerformanceCounter();
+        if (last_start)
+            worst_frame = std::max(worst_frame, (t_start - last_start) * perf_ms);
+        last_start = t_start;
+
         // Tick Engine
         tick();
+        const Uint64 t_game = SDL_GetPerformanceCounter();
 
         // Draw SDL Video
         video.prepare_frame();
+        const Uint64 t_draw = SDL_GetPerformanceCounter();
         video.render_frame();
+        const Uint64 t_gpu = SDL_GetPerformanceCounter();
 
-        // Fill SDL Audio Buffer For Callback
-        audio.tick();
-        
+        worst_game = std::max(worst_game, (t_game - t_start) * perf_ms);
+        worst_draw = std::max(worst_draw, (t_draw - t_game) * perf_ms);
+        worst_gpu  = std::max(worst_gpu,  (t_gpu  - t_draw) * perf_ms);
+
         if (vsync && !vsync_check.frame_ok(config.fps))
         {
             SDL_GL_SetSwapInterval(0);
@@ -375,7 +397,7 @@ static void main_loop()
         // Calculate Timings. Cap Frame Rate. Note this might be trumped by V-Sync
         if (!vsync)
         {
-            deltatime += (frame_ms * audio.adjust_speed());
+            deltatime += frame_ms;
             deltaintegral = (int)deltatime;
             t = frame_time.get_ticks();
             
@@ -394,6 +416,13 @@ static void main_loop()
                 fps_counter = frame;
                 frame       = 0;
                 fps_count.start();
+
+                int snd_avg, snd_peak;
+                audio.get_stats(&snd_avg, &snd_peak);
+                snprintf(perf_text, sizeof(perf_text), "G%d D%d R%d F%d S%d",
+                         (int) (worst_game + 0.5), (int) (worst_draw + 0.5), (int) (worst_gpu + 0.5),
+                         (int) (worst_frame + 0.5), snd_peak);
+                worst_game = worst_draw = worst_gpu = worst_frame = 0;
             }
         }
     }

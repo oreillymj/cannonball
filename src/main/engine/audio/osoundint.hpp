@@ -11,13 +11,29 @@
 
 #pragma once
 
+#include <atomic>
+#include <mutex>
 #include "hwaudio/segapcm.hpp"
 #include "hwaudio/ym2151.hpp"
 #include "engine/audio/commands.hpp"
 
+// Threading: the sound program (osound) and both chips run on the audio thread (sdl2/audio.cpp),
+// paced by the audio device at the arcade's 125Hz sound tick, independently of the game's frame
+// rate. A slow video frame then can't starve the sound. The game thread only queues sound
+// commands and sets engine_data; everything both threads touch is guarded by 'mutex', which
+// the audio thread holds while it ticks the sound program and generates a slice from the chips.
 class OSoundInt
 {
 public:
+    // The sound program's tick rate (the Z80's timer interrupt in the arcade machine)
+    static const int TICK_HZ = 125;
+
+    // Guards the queue, the chips and the sound program between game and audio threads
+    std::recursive_mutex mutex;
+
+    // Game paused: the sound program stops (notes hold), as it did before the audio thread
+    std::atomic<bool> paused;
+
     // SoundChip: Sega Custom Sample Generator
     SegaPCM* pcm;
 
@@ -37,14 +53,15 @@ public:
     // [+5] Traffic data #2 
     // [+6] Traffic data #3 
     // [+7] Traffic data #4
-    uint8_t engine_data[8];
+    // Written by the game thread and read by the audio thread, so each byte is atomic.
+    std::atomic<uint8_t> engine_data[8];
 
     OSoundInt();
     ~OSoundInt();
 
     void init();
     void reset();
-    void tick();
+    void tick_audio();   // One 125Hz sound tick. Audio thread only, holding 'mutex'.
 
     void play_queued_sound();
     void queue_sound_service(uint8_t snd);
@@ -54,10 +71,6 @@ public:
 private:
     // 4 MHz
     static const uint32_t SOUND_CLOCK = 4000000;
-
-    // Fractionally counts number of times audio code must be called
-    // We call the audio code 125 times per frame from a timing perspective.
-    double audio_ticks;
 
     // Reference to 0xFF bytes of PCM Chip RAM
     uint8_t* pcm_ram;

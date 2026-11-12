@@ -20,6 +20,9 @@ OSoundInt::OSoundInt()
 {
     pcm_ram = new uint8_t[PCM_RAM_SIZE];
     has_booted = false;
+    paused = false;
+    pcm = NULL;
+    ym  = NULL;
 }
 
 OSoundInt::~OSoundInt()
@@ -29,14 +32,17 @@ OSoundInt::~OSoundInt()
 
 void OSoundInt::init()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
+
     if (pcm == NULL)
         pcm = new SegaPCM(SOUND_CLOCK, &roms.pcm, pcm_ram, SegaPCM::BANK_512);       
 
     if (ym == NULL)
         ym = new YM2151(0.5f, SOUND_CLOCK);
 
-    pcm->init(config.sound.rate, config.fps);
-    ym->init(config.sound.rate, config.fps);
+    // The chips generate one sound tick at a time (see tick_audio)
+    pcm->init(config.sound.rate, TICK_HZ);
+    ym->init(config.sound.rate, TICK_HZ);
 
     reset();
 
@@ -54,29 +60,21 @@ void OSoundInt::init()
 // Source: 0x5086
 void OSoundInt::reset()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
+
     sound_counter = 0;
     sound_head    = 0;
     sound_tail    = 0;
     sounds_queued = 0;
-
-    audio_ticks = 0;
 }
 
-void OSoundInt::tick()
+void OSoundInt::tick_audio()
 {
-    // The audio code is updated 125 times per second
-    audio_ticks += (125.0 / config.fps);
+    if (paused)
+        return;
 
-    // Ticks per frame will vary between 2 and 3 at 60fps. 
-    const int max_ticks = (int) audio_ticks;
-
-    for (int i = 0; i < max_ticks; i++)
-    {
-        play_queued_sound(); // Process audio commands from main program code
-        osound.tick();       // Tick Ported Z80 Audio Code
-    }
-
-    audio_ticks -= max_ticks;
+    play_queued_sound(); // Process audio commands from main program code
+    osound.tick();       // Tick Ported Z80 Audio Code
 }
 
 // ----------------------------------------------------------------------------
@@ -125,6 +123,7 @@ void OSoundInt::play_queued_sound()
 // Source: 0x56C6
 void OSoundInt::queue_sound_service(uint8_t snd)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
     if (has_booted)
         add_to_queue(snd);
     else
@@ -136,6 +135,7 @@ void OSoundInt::queue_sound_service(uint8_t snd)
 // Source: 0x56D4
 void OSoundInt::queue_sound(uint8_t snd)
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
     if (has_booted)
     {
         if (outrun.game_state == GS_ATTRACT)
@@ -156,6 +156,10 @@ void OSoundInt::queue_sound(uint8_t snd)
 
 void OSoundInt::add_to_queue(uint8_t snd)
 {
+    // Full (sound off, so nothing is playing them): drop it rather than wrap over queued ones
+    if (sounds_queued > QUEUE_LENGTH)
+        return;
+
     // Add sound to the tail end of the queue
     queue[sound_tail] = snd;
     sound_tail = (sound_tail + 1) & QUEUE_LENGTH;
@@ -164,6 +168,7 @@ void OSoundInt::add_to_queue(uint8_t snd)
 
 void OSoundInt::queue_clear()
 {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
     sound_tail = 0;
     sounds_queued = 0;
 }

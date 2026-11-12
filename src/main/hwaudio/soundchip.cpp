@@ -30,13 +30,22 @@ void SoundChip::init(uint8_t channels, int32_t sample_freq, int32_t fps)
 
     frame_size =  sample_freq / fps;
     buffer_size = frame_size * channels;
+    max_frame_size = frame_size + 1;
 
     if (initalized)
         delete[] buffer;
     
-    buffer = new int16_t[buffer_size];
+    buffer = new int16_t[max_frame_size * channels];
 
     initalized = true;
+}
+
+void SoundChip::set_frame_size(uint32_t frames)
+{
+    if (frames > max_frame_size)
+        frames = max_frame_size;
+    frame_size  = frames;
+    buffer_size = frames * channels;
 }
 
 // Set soundchip volume (0 = Off, 10 = Loudest)

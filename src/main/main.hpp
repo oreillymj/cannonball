@@ -19,6 +19,9 @@ namespace cannonball
     // FPS Counter
     extern int fps_counter;
 
+    // Timing readout shown with the FPS counter (see main_loop)
+    extern char perf_text[48];
+
     // Engine Master State
     extern int state;
     

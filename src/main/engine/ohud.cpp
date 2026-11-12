@@ -14,6 +14,7 @@
 #include <cstring>
 
 #include "../utils.hpp"
+#include "main.hpp"
 #include "engine/oferrari.hpp"
 #include "engine/outils.hpp"
 #include "engine/ohud.hpp"
@@ -80,6 +81,8 @@ void OHud::draw_fps_counter(int16_t fps)
 {
     std::string str = "FPS " + Utils::to_string(fps);
     blit_text_new(30, 0, str.c_str());
+    if (cannonball::perf_text[0])
+        blit_text_new(0, 0, cannonball::perf_text);
 }
 
 
