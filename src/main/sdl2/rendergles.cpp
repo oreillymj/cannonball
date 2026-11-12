@@ -492,7 +492,7 @@ bool Render::init(int src_width, int src_height,
 	}
    
     // Smoothing mode. xBR draws into an off-screen texture at a whole-number scale first.
-    smoothing = std::max(0, std::min(config.video.filtering, (int) SMOOTH_SOFT));
+    smoothing = std::max(0, std::min(config.video.filtering, (int) SMOOTH_SOFT3));
 
     // Some GPUs (Mali-400/450, in many TV sticks) have no high-precision float in fragment
     // shaders, which the sharp bilinear shader's position maths needs at large sizes.
@@ -502,7 +502,7 @@ bool Render::init(int src_width, int src_height,
 
     if (smoothing == SMOOTH_XBR && !init_xbr())
         smoothing = SMOOTH_SHARP;
-    if (smoothing == SMOOTH_SOFT && !init_soft())
+    if (smoothing >= SMOOTH_SOFT && !init_soft())
         smoothing = SMOOTH_BILINEAR;
 
     // The src and scn dimensions are only needed for the scanlines shaders
@@ -797,9 +797,12 @@ bool Render::init_soft()
     soft_u_step     = glGetUniformLocation(soft_program, "Step");
     glUseProgram(soft_program);
     glUniform1i(glGetUniformLocation(soft_program, "Texture"), 0);
-    // Neighbour weight 0.4 (a Gaussian of about 0.7 enlarged pixels): each edge blends over
-    // half a game pixel, about a fifth of the way towards the neighbouring colour.
-    glUniform1f(glGetUniformLocation(soft_program, "Weight"), 0.4f);
+    // Strength: the neighbour weight. Each edge blends over half a game pixel, this far towards
+    // the neighbouring colour: SOFT 1 = 0.25 (17%), SOFT 2 = 0.5 (25%), SOFT 3 = 1.0 (33%, an
+    // even average of the three taps, the most this blur can do).
+    static const float WEIGHTS[] = { 0.25f, 0.5f, 1.0f };
+    const float weight = WEIGHTS[std::max(0, std::min(smoothing - (int) SMOOTH_SOFT, 2))];
+    glUniform1f(glGetUniformLocation(soft_program, "Weight"), weight);
 
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &screen_fbo);
 
@@ -812,7 +815,7 @@ bool Render::init_soft()
         return false;
     }
     glBindTexture(GL_TEXTURE_2D, 0);
-    SDL_Log("Soft smoothing (%dx%d)", fbo_width, fbo_height);
+    SDL_Log("Soft %d smoothing (%dx%d)", smoothing - (int) SMOOTH_SOFT + 1, fbo_width, fbo_height);
     return true;
 }
 
@@ -920,7 +923,7 @@ void Render::gles2_init_shaders (unsigned texture_width, unsigned texture_height
 	// the screen is the safer choice there.
 	// Soft always uses it: plain bilinear would smear its flat pixel centres, and the image is
 	// already soft-edged, so the sharp shader's imprecision without highp can't be seen.
-	const bool sharp = !scanlines && (smoothing == SMOOTH_SHARP || smoothing == SMOOTH_SOFT ||
+	const bool sharp = !scanlines && (smoothing == SMOOTH_SHARP || smoothing >= SMOOTH_SOFT ||
 	                                  (smoothing == SMOOTH_XBR && frag_highp));
 
 	if (scanlines)

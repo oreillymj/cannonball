@@ -79,7 +79,7 @@ private:
    void   bind_quad(GLint a_position, GLint a_texcoord);
 
    // Smoothing (config.video.filtering)
-   enum { SMOOTH_OFF, SMOOTH_BILINEAR, SMOOTH_SHARP, SMOOTH_XBR, SMOOTH_SOFT };
+   enum { SMOOTH_OFF, SMOOTH_BILINEAR, SMOOTH_SHARP, SMOOTH_XBR, SMOOTH_SOFT, SMOOTH_SOFT2, SMOOTH_SOFT3 };
    int    smoothing;
    bool   frag_highp;               // fragment shaders support highp float
    GLuint rules_program;            // xBR pass 1, drawn into rules_texture (game resolution)
