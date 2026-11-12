@@ -8,6 +8,7 @@
     See license.txt for more details.
 ***************************************************************************/
 
+#include <cstring>
 #include "stdint.hpp"
 #include "hwaudio/soundchip.hpp"
 
@@ -59,8 +60,7 @@ void SoundChip::set_volume(uint8_t v)
 
 void SoundChip::clear_buffer()
 {
-    for (uint32_t i = 0; i < buffer_size; i++)
-        buffer[i] = 0;
+    memset(buffer, 0, buffer_size * sizeof(int16_t));
 }
 
 void SoundChip::write_buffer(const uint8_t channel, uint32_t address, int16_t value)

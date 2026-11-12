@@ -60,7 +60,7 @@ SegaPCM::SegaPCM(uint32_t clock, RomLoader* rom, uint8_t* ram, int32_t bank)
 {
     this->ram = ram;
     pcm_rom = rom->rom;  
-    low = new uint8_t[16];
+    low = new uint8_t[16]();   // zeroed: was left uninitialised
     max_addr = rom->length;
     bankshift = bank & 0xFF;
     rgnmask = max_addr - 1;
@@ -94,6 +94,7 @@ void SegaPCM::init(int32_t rate, int32_t fps)
 void SegaPCM::stream_update()
 {
     SoundChip::clear_buffer();
+    int16_t* const buffer = get_buffer();
 
     // loop over channels
     for (int ch = 0; ch < 16; ch++)
@@ -108,6 +109,16 @@ void SegaPCM::stream_update()
             uint32_t addr = (regs[0x85] << 16) | (regs[0x84] << 8) | low[ch];
             uint32_t loop = (regs[0x05] << 16) | (regs[0x04] << 8);
             uint8_t end   =  regs[0x06] + 1;
+
+            // Step per output sample (Cannonball change: output at a fixed rate, see init).
+            // regs[7] doesn't change inside the loop, so work it out once per channel.
+            const uint32_t increment = (uint32_t) (int) (((double) regs[7]) * downsample);
+
+            // Pan volumes. Written straight into the buffer: this loop runs for every
+            // sample of every active channel.
+            const int vol_l = regs[2];
+            const int vol_r = regs[3];
+            int16_t* out = buffer;
 
             uint32_t i;
 
@@ -134,13 +145,12 @@ void SegaPCM::stream_update()
                 v = rom[(addr >> 8) & rgnmask] - 0x80;
 
                 // apply panning
-                write_buffer(LEFT,  i, read_buffer(LEFT,  i) + (v * regs[2]));
-                write_buffer(RIGHT, i, read_buffer(RIGHT, i) + (v * regs[3]));
+                out[LEFT]  = (int16_t) (out[LEFT]  + v * vol_l);
+                out[RIGHT] = (int16_t) (out[RIGHT] + v * vol_r);
+                out += STEREO;
 
                 // Advance.
-                // Cannonball Change: Output at a fixed 44,100Hz. 
-                double increment = ((double)regs[7]) * downsample;
-                addr = (addr + (int) increment) & 0xffffff;
+                addr = (addr + increment) & 0xffffff;
             }
 
             // store back the updated address and info
