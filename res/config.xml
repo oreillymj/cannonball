@@ -65,7 +65,8 @@
          0 = Off (nearest neighbour, sharp pixels)
          1 = Bilinear (soft)
          2 = Sharp bilinear: even, crisp pixels at any size; blends only their edges (OpenGL ES only)
-         3 = xBR: smooths jagged slopes and curves in the pixel art (OpenGL ES only, more GPU work) -->
+         3 = xBR: smooths jagged slopes and curves in the pixel art (OpenGL ES only, more GPU work)
+         4 = Soft: square pixels with gently blended edges (OpenGL ES only) -->
     <filtering>0</filtering>
     
     <!-- Use VSync if supported -->

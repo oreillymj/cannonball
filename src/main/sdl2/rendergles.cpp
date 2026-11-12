@@ -326,6 +326,36 @@ static const char* fragment_shader_xbr_blend =
    "   gl_FragColor = vec4(mix(r12, r34, step(cdf(E, r12), cdf(E, r34))), 1.0);\n"
    "}";
 
+// Soft: the game image enlarged 2x with plain square pixels, then a mild Gaussian blur over
+// that enlarged grid, so the pixels keep flat centres but their edges blend into their
+// neighbours. The result is then fitted to the screen with bilinear filtering.
+//
+// The blur is 3 taps, done as two passes (across, then down), each drawing into an off-screen
+// texture. Every texture position is an unmodified varying, which keeps it exact even on GPUs
+// without high-precision fragment shaders (see xBR above).
+static const char* vertex_shader_soft =
+   "attribute vec2 VertexCoord;\n"
+   "attribute vec2 TexCoord;\n"
+   "uniform mat4 MVPMatrix;\n"
+   "uniform vec2 Step;\n"                     // one enlarged pixel, across or down
+   "varying vec2 t0, t1, t2;\n"
+   "void main() {\n"
+   "   gl_Position = MVPMatrix * vec4(VertexCoord, 0.0, 1.0);\n"
+   "   t0 = TexCoord - Step;\n"
+   "   t1 = TexCoord;\n"
+   "   t2 = TexCoord + Step;\n"
+   "}";
+
+static const char* fragment_shader_soft =
+   "precision mediump float;\n"
+   "uniform sampler2D Texture;\n"
+   "uniform float Weight;\n"                  // of each neighbour, relative to the centre
+   "varying vec2 t0, t1, t2;\n"
+   "void main() {\n"
+   "   vec3 c = texture2D(Texture, t1).rgb + Weight * (texture2D(Texture, t0).rgb + texture2D(Texture, t2).rgb);\n"
+   "   gl_FragColor = vec4(c / (1.0 + 2.0 * Weight), 1.0);\n"
+   "}";
+
 const GLfloat vertices[] =
 {
 	-0.5f, -0.5f, 0.0f,
@@ -353,6 +383,8 @@ Render::Render()
     frag_highp = true;
     xbr_program = fbo = fbo_texture = 0;
     rules_program = rules_fbo = rules_texture = ramp_texture = 0;
+    soft_program = soft_fbo = soft_texture = 0;
+    soft_a_position = soft_a_texcoord = soft_u_step = -1;
     xbr_a_position = xbr_a_texcoord = rules_a_position = rules_a_texcoord = -1;
     fbo_width = fbo_height = 0;
     screen_fbo = 0;
@@ -369,6 +401,7 @@ void Render::disable()
     overlay_program = overlay_texture = 0;
 
     free_xbr();
+    free_soft();
     glDeleteProgram(shader.program);
     glDeleteBuffers(3, buffers); SHOW_ERROR
     glDeleteTextures(1, &texture); SHOW_ERROR
@@ -459,7 +492,7 @@ bool Render::init(int src_width, int src_height,
 	}
    
     // Smoothing mode. xBR draws into an off-screen texture at a whole-number scale first.
-    smoothing = std::max(0, std::min(config.video.filtering, (int) SMOOTH_XBR));
+    smoothing = std::max(0, std::min(config.video.filtering, (int) SMOOTH_SOFT));
 
     // Some GPUs (Mali-400/450, in many TV sticks) have no high-precision float in fragment
     // shaders, which the sharp bilinear shader's position maths needs at large sizes.
@@ -469,6 +502,8 @@ bool Render::init(int src_width, int src_height,
 
     if (smoothing == SMOOTH_XBR && !init_xbr())
         smoothing = SMOOTH_SHARP;
+    if (smoothing == SMOOTH_SOFT && !init_soft())
+        smoothing = SMOOTH_BILINEAR;
 
     // The src and scn dimensions are only needed for the scanlines shaders
     gles2_init_shaders(src_width, src_height, scn_width, scn_height, scanlines);
@@ -497,7 +532,7 @@ bool Render::init(int src_width, int src_height,
     glGenTextures(1, &texture);
 
     // ---------- Screen texture setup  ------------------
-    // xBR needs the exact source pixels; bilinear and sharp bilinear blend them.
+    // xBR and soft need the exact source pixels; bilinear and sharp bilinear blend them.
     const GLint param = (smoothing == SMOOTH_BILINEAR || smoothing == SMOOTH_SHARP) ? GL_LINEAR : GL_NEAREST;
     glBindTexture(GL_TEXTURE_2D, texture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -573,6 +608,13 @@ bool Render::init(int src_width, int src_height,
         glUniformMatrix4fv(glGetUniformLocation(rules_program, "MVPMatrix"), 1, GL_FALSE, &proj[0][0]); SHOW_ERROR
         glUseProgram(xbr_program);
         glUniformMatrix4fv(glGetUniformLocation(xbr_program, "MVPMatrix"), 1, GL_FALSE, &proj[0][0]); SHOW_ERROR
+        glUseProgram(shader.program);
+    }
+    if (soft_program)
+    {
+        SetOrtho(proj, -0.5f, +0.5f, -0.5f, +0.5f, -1.0f, 1.0f, 1, 1); // not flipped, as for xBR
+        glUseProgram(soft_program);
+        glUniformMatrix4fv(glGetUniformLocation(soft_program, "MVPMatrix"), 1, GL_FALSE, &proj[0][0]); SHOW_ERROR
         glUseProgram(shader.program);
     }
    
@@ -736,6 +778,59 @@ bool Render::init_xbr()
     return true;
 }
 
+// Set up soft (see its shaders above). Returns false (and leaves nothing behind) if the GPU
+// can't do it, in which case the caller falls back to bilinear.
+bool Render::init_soft()
+{
+    const int k = 2;
+    fbo_width  = src_width  * k;
+    fbo_height = src_height * k;
+
+    soft_program = CreateProgram(vertex_shader_soft, fragment_shader_soft);
+    if (!soft_program)
+    {
+        SDL_Log("Soft shader unavailable, using bilinear");
+        return false;
+    }
+    soft_a_position = glGetAttribLocation(soft_program, "VertexCoord");
+    soft_a_texcoord = glGetAttribLocation(soft_program, "TexCoord");
+    soft_u_step     = glGetUniformLocation(soft_program, "Step");
+    glUseProgram(soft_program);
+    glUniform1i(glGetUniformLocation(soft_program, "Texture"), 0);
+    // Neighbour weight 0.4 (a Gaussian of about 0.7 enlarged pixels): each edge blends over
+    // half a game pixel, about a fifth of the way towards the neighbouring colour.
+    glUniform1f(glGetUniformLocation(soft_program, "Weight"), 0.4f);
+
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &screen_fbo);
+
+    // The across pass reads the game image, which is the right size for NEAREST to give
+    // square enlarged pixels; the down pass reads soft_texture the same way.
+    if (!make_target(fbo_width, src_height, GL_NEAREST, &soft_texture, &soft_fbo) ||
+        !make_target(fbo_width, fbo_height, GL_LINEAR, &fbo_texture, &fbo))
+    {
+        free_soft();
+        return false;
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    SDL_Log("Soft smoothing (%dx%d)", fbo_width, fbo_height);
+    return true;
+}
+
+void Render::free_soft()
+{
+    if (soft_fbo)      glDeleteFramebuffers(1, &soft_fbo);
+    if (soft_texture)  glDeleteTextures(1, &soft_texture);
+    if (soft_program)  glDeleteProgram(soft_program);
+    soft_fbo = soft_texture = soft_program = 0;
+    // fbo / fbo_texture are shared with xBR; whichever mode is active owns them.
+    if (!xbr_program)
+    {
+        if (fbo)         glDeleteFramebuffers(1, &fbo);
+        if (fbo_texture) glDeleteTextures(1, &fbo_texture);
+        fbo = fbo_texture = 0;
+    }
+}
+
 void Render::free_xbr()
 {
     if (fbo)           glDeleteFramebuffers(1, &fbo);
@@ -823,7 +918,10 @@ void Render::gles2_init_shaders (unsigned texture_width, unsigned texture_height
 	
 	// After xBR, the image is already 2-3x; without high precision, a plain bilinear fit to
 	// the screen is the safer choice there.
-	const bool sharp = !scanlines && (smoothing == SMOOTH_SHARP || (smoothing == SMOOTH_XBR && frag_highp));
+	// Soft always uses it: plain bilinear would smear its flat pixel centres, and the image is
+	// already soft-edged, so the sharp shader's imprecision without highp can't be seen.
+	const bool sharp = !scanlines && (smoothing == SMOOTH_SHARP || smoothing == SMOOTH_SOFT ||
+	                                  (smoothing == SMOOTH_XBR && frag_highp));
 
 	if (scanlines)
 		shader.program = CreateProgram(vertex_shader_scanlines, fragment_shader_scanlines);
@@ -839,8 +937,8 @@ void Render::gles2_init_shaders (unsigned texture_width, unsigned texture_height
 	if (sharp && shader.program)
 	{
 		// The final pass reads the xBR texture if there is one, otherwise the game image.
-		const float tw = (float) (xbr_program ? fbo_width  : texture_width);
-		const float th = (float) (xbr_program ? fbo_height : texture_height);
+		const float tw = (float) (fbo ? fbo_width  : texture_width);
+		const float th = (float) (fbo ? fbo_height : texture_height);
 		const float tex_size[2] = { tw, th };
 		const float prescale[2] = { std::max(1.0f, std::floor(dst_width / tw)),
 		                            std::max(1.0f, std::floor(dst_height / th)) };
@@ -1014,6 +1112,33 @@ void Render::draw_frame(uint16_t* pixels)
         glViewport(0, 0, fbo_width, fbo_height);
         glUseProgram(xbr_program);
         bind_quad(xbr_a_position, xbr_a_texcoord);
+        glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, 0); SHOW_ERROR
+
+        // Pass 3: fit that to the screen.
+        glBindFramebuffer(GL_FRAMEBUFFER, screen_fbo);
+        glViewport(screen_xoff, screen_yoff, dst_width, dst_height);
+        glUseProgram(shader.program);
+        bind_quad(shader.a_position, shader.a_texcoord);
+        glBindTexture(GL_TEXTURE_2D, fbo_texture);
+        glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, 0); SHOW_ERROR
+        glBindTexture(GL_TEXTURE_2D, texture); // the next frame's upload goes to the game image
+    }
+    else if (soft_program)
+    {
+        glUseProgram(soft_program);
+        bind_quad(soft_a_position, soft_a_texcoord);
+
+        // Pass 1: blur across, from the game image into a 2x-wide texture.
+        glBindFramebuffer(GL_FRAMEBUFFER, soft_fbo);
+        glViewport(0, 0, fbo_width, src_height);
+        glUniform2f(soft_u_step, 1.0f / fbo_width, 0.0f);
+        glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, 0); SHOW_ERROR
+
+        // Pass 2: blur down, from that into the 2x texture.
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glViewport(0, 0, fbo_width, fbo_height);
+        glUniform2f(soft_u_step, 0.0f, 1.0f / fbo_height);
+        glBindTexture(GL_TEXTURE_2D, soft_texture);
         glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, 0); SHOW_ERROR
 
         // Pass 3: fit that to the screen.

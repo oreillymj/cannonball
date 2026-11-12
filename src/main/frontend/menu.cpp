@@ -7,6 +7,7 @@
 ***************************************************************************/
 
 // Boost string prediction
+#include <algorithm>
 #include <boost/algorithm/string/predicate.hpp>
 
 #include "main.hpp"
@@ -696,7 +697,7 @@ void Menu::tick_menu()
             else if (SELECTED(ENTRY_SMOOTHING))
             {
 #ifdef WITH_OPENGLES
-                const int max_smoothing = 3; // off, bilinear, sharp bilinear, xBR
+                const int max_smoothing = 4; // off, bilinear, sharp bilinear, xBR, soft
 #else
                 const int max_smoothing = 1; // off, bilinear
 #endif
@@ -920,7 +921,7 @@ void Menu::refresh_menu()
             else if (SELECTED(ENTRY_SCALE))         set_menu_text(ENTRY_SCALE, Utils::to_string(config.video.scale) + "X");
             else if (SELECTED(ENTRY_HIRES))         set_menu_text(ENTRY_HIRES, config.video.hires ? "ON" : "OFF");
             else if (SELECTED(ENTRY_FPS))           set_menu_text(ENTRY_FPS, FPS_LABELS[config.video.fps]);
-            else if (SELECTED(ENTRY_SMOOTHING))     set_menu_text(ENTRY_SMOOTHING, SMOOTHING_LABELS[config.video.filtering & 3]);
+            else if (SELECTED(ENTRY_SMOOTHING))     set_menu_text(ENTRY_SMOOTHING, SMOOTHING_LABELS[std::max(0, std::min(config.video.filtering, 4))]);
             else if (SELECTED(ENTRY_SCANLINES))     set_menu_text(ENTRY_SCANLINES, config.video.scanlines ? Utils::to_string(config.video.scanlines) +"%": "OFF");
         }
         else if (menu_selected == &menu_sound)
