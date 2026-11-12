@@ -110,7 +110,8 @@ void TouchControls::set_screen_size(int width, int height)
 //
 // In game:                                       In menus:
 //
-//   [COIN] [START]               [MENU]                [ ^ ]
+//   [COIN] [START]               [MENU]       (COIN hidden with free play;
+//                                                START takes its place)                [ ^ ]
 //                          [ LO  ] [ HI  ]                             [BACK] [SELECT]
 //   [ <  ] [  > ]          [BRAKE] [ GAS ]          [ < ] [ v ] [ > ]
 // ------------------------------------------------------------------------------------------------
@@ -120,7 +121,7 @@ void TouchControls::layout()
 
     // Units relative to screen height, converted to normalised x with the aspect ratio.
     const float m  = 0.04f;    // Margin
-    const float g  = 0.03f;    // Gap
+    const float g  = START_GAP; // Gap
     const float b  = 0.27f;    // Big button size
     const float gh = 0.16f;    // Gear button height
     const float sw = 0.20f;    // Small button width
@@ -164,14 +165,27 @@ void TouchControls::layout()
 }
 
 // Show the controls of the current layout. Gear buttons are hidden with automatic gears.
+// COIN is hidden with free play, where the game ignores coins (START alone starts a game),
+// and START moves into its place.
 void TouchControls::update_shown()
 {
     const bool auto_gears = config.controls.gear == config.controls.GEAR_AUTO;
+    const bool freeplay   = config.engine.freeplay;
+
+    const float start_x = freeplay ? controls[C_COIN].x
+                                   : controls[C_COIN].x + controls[C_COIN].w + START_GAP * screen_h / screen_w;
+    if (controls[C_START].x != start_x)
+    {
+        controls[C_START].x = start_x;
+        image_dirty = true;
+    }
 
     for (int i = 0; i < C_COUNT; i++)
     {
         bool shown = controls[i].layout == layout_mode;
         if ((i == C_LO || i == C_HI) && auto_gears)
+            shown = false;
+        if (i == C_COIN && freeplay)
             shown = false;
 
         if (controls[i].shown != shown)

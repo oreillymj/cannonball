@@ -58,6 +58,8 @@ private:
         C_COUNT
     };
 
+    static constexpr float START_GAP = 0.03f;  // Gap between buttons, in screen heights
+
     enum Arrow { ARROW_NONE, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN };
 
     struct Control
