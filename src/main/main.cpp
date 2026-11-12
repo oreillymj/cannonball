@@ -457,12 +457,19 @@ static bool parse_command_line(int argc, char* argv[])
             if (!trackloader.set_layout_track(argv[i+1]))
                 return false;
         }
-        else if (strcmp(argv[i], "-help") == 0)
+        else if (strcmp(argv[i], "-help") == 0 || strcmp(argv[i], "--help") == 0 ||
+                 strcmp(argv[i], "-h")    == 0 || strcmp(argv[i], "/h")     == 0 ||
+                 strcmp(argv[i], "-?")    == 0 || strcmp(argv[i], "/?")     == 0)
         {
-            std::cout << "Command Line Options:\n\n" <<
-                         "-cfgfile: Location and name of config.xml\n" <<
-                         "-r      : Folder containing the ROMs, e.g. -r ..\\roms (also -rompath)\n" <<
-                         "-file   : LayOut Editor track data to load\n" << std::endl;
+            std::cout << "Usage: cannonball [options]\n\n" <<
+                         "Options:\n" <<
+                         "  -r <folder>        Folder containing the ROMs, e.g. -r ..\\roms\n" <<
+                         "                     (also -rompath). Overrides <rompath> in config.xml.\n" <<
+                         "  -cfgfile <file>    Use this config.xml instead of the one in the\n" <<
+                         "                     current folder, e.g. -cfgfile C:\\games\\outrun.xml\n" <<
+                         "  -file <file>       Load a track made with the LayOut editor\n" <<
+                         "  -h, -help, /?      Show this help\n\n" <<
+                         "Relative paths are taken from the current folder.\n" << std::endl;
             return false;
         }
     }
