@@ -59,7 +59,7 @@ const static char* ENTRY_HIRES = "HIRES ";
 const static char* ENTRY_SCALE = "WINDOW SCALE ";
 const static char* ENTRY_SCANLINES = "SCANLINES ";
 const static char* ENTRY_SMOOTHING = "SMOOTHING ";
-const static char* SMOOTHING_LABELS[] = { "OFF", "BILINEAR", "SHARP", "XBR", "SOFT 1", "SOFT 2", "SOFT 3" };
+const static char* SMOOTHING_LABELS[] = { "OFF", "BILINEAR", "SHARP", "XBR", "SOFT 1", "SOFT 2", "SOFT 3", "SOFT 4" };
 
 // Sound Menu
 const static char* ENTRY_MUTE = "SOUND ";

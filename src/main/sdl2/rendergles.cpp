@@ -330,30 +330,35 @@ static const char* fragment_shader_xbr_blend =
 // that enlarged grid, so the pixels keep flat centres but their edges blend into their
 // neighbours. The result is then fitted to the screen with bilinear filtering.
 //
-// The blur is 3 taps, done as two passes (across, then down), each drawing into an off-screen
-// texture. Every texture position is an unmodified varying, which keeps it exact even on GPUs
-// without high-precision fragment shaders (see xBR above).
+// The blur is 5 taps (the outer two unused by SOFT 1-3), done as two passes (across, then
+// down), each drawing into an off-screen texture. Every texture position is an unmodified
+// varying, which keeps it exact even on GPUs without high-precision fragment shaders.
 static const char* vertex_shader_soft =
    "attribute vec2 VertexCoord;\n"
    "attribute vec2 TexCoord;\n"
    "uniform mat4 MVPMatrix;\n"
    "uniform vec2 Step;\n"                     // one enlarged pixel, across or down
-   "varying vec2 t0, t1, t2;\n"
+   "varying vec2 t0, t1, t2, t3, t4;\n"
    "void main() {\n"
    "   gl_Position = MVPMatrix * vec4(VertexCoord, 0.0, 1.0);\n"
-   "   t0 = TexCoord - Step;\n"
-   "   t1 = TexCoord;\n"
-   "   t2 = TexCoord + Step;\n"
+   "   t0 = TexCoord - 2.0 * Step;\n"
+   "   t1 = TexCoord - Step;\n"
+   "   t2 = TexCoord;\n"
+   "   t3 = TexCoord + Step;\n"
+   "   t4 = TexCoord + 2.0 * Step;\n"
    "}";
 
 static const char* fragment_shader_soft =
    "precision mediump float;\n"
    "uniform sampler2D Texture;\n"
-   "uniform float Weight;\n"                  // of each neighbour, relative to the centre
-   "varying vec2 t0, t1, t2;\n"
+   "uniform vec2 Weight;\n"                   // of the near and far neighbours, relative to the centre
+   "varying vec2 t0, t1, t2, t3, t4;\n"
    "void main() {\n"
-   "   vec3 c = texture2D(Texture, t1).rgb + Weight * (texture2D(Texture, t0).rgb + texture2D(Texture, t2).rgb);\n"
-   "   gl_FragColor = vec4(c / (1.0 + 2.0 * Weight), 1.0);\n"
+   "   vec3 c = texture2D(Texture, t2).rgb\n"
+   "          + Weight.x * (texture2D(Texture, t1).rgb + texture2D(Texture, t3).rgb);\n"
+   "   if (Weight.y > 0.0)\n"
+   "      c += Weight.y * (texture2D(Texture, t0).rgb + texture2D(Texture, t4).rgb);\n"
+   "   gl_FragColor = vec4(c / (1.0 + 2.0 * (Weight.x + Weight.y)), 1.0);\n"
    "}";
 
 const GLfloat vertices[] =
@@ -492,7 +497,7 @@ bool Render::init(int src_width, int src_height,
 	}
    
     // Smoothing mode. xBR draws into an off-screen texture at a whole-number scale first.
-    smoothing = std::max(0, std::min(config.video.filtering, (int) SMOOTH_SOFT3));
+    smoothing = std::max(0, std::min(config.video.filtering, (int) SMOOTH_SOFT4));
 
     // Some GPUs (Mali-400/450, in many TV sticks) have no high-precision float in fragment
     // shaders, which the sharp bilinear shader's position maths needs at large sizes.
@@ -797,12 +802,13 @@ bool Render::init_soft()
     soft_u_step     = glGetUniformLocation(soft_program, "Step");
     glUseProgram(soft_program);
     glUniform1i(glGetUniformLocation(soft_program, "Texture"), 0);
-    // Strength: the neighbour weight. Each edge blends over half a game pixel, this far towards
-    // the neighbouring colour: SOFT 1 = 0.25 (17%), SOFT 2 = 0.5 (25%), SOFT 3 = 1.0 (33%, an
-    // even average of the three taps, the most this blur can do).
-    static const float WEIGHTS[] = { 0.25f, 0.5f, 1.0f };
-    const float weight = WEIGHTS[std::max(0, std::min(smoothing - (int) SMOOTH_SOFT, 2))];
-    glUniform1f(glGetUniformLocation(soft_program, "Weight"), weight);
+    // Strength: the weights of the near and far neighbours (one and two enlarged pixels away).
+    // SOFT 1-3 blend each edge over half a game pixel, 17%, 25% and 33% of the way towards the
+    // neighbouring colour. SOFT 4 is a Gaussian of 1.2 enlarged pixels (0.6 game pixels), so
+    // edges blend over a whole game pixel and the colour reaches 1 pixel into the neighbour.
+    static const float WEIGHTS[][2] = { { 0.25f, 0.0f }, { 0.5f, 0.0f }, { 1.0f, 0.0f }, { 0.71f, 0.25f } };
+    const float* weight = WEIGHTS[std::max(0, std::min(smoothing - (int) SMOOTH_SOFT, 3))];
+    glUniform2f(glGetUniformLocation(soft_program, "Weight"), weight[0], weight[1]);
 
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &screen_fbo);
 
@@ -1106,6 +1112,7 @@ void Render::draw_frame(uint16_t* pixels)
         // Pass 1: decide the corners, at the game's resolution.
         glBindFramebuffer(GL_FRAMEBUFFER, rules_fbo);
         glViewport(0, 0, src_width, src_height);
+        glClear(GL_COLOR_BUFFER_BIT); // tiled GPUs then skip reloading the old contents
         glUseProgram(rules_program);
         bind_quad(rules_a_position, rules_a_texcoord);
         glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, 0); SHOW_ERROR
@@ -1113,6 +1120,7 @@ void Render::draw_frame(uint16_t* pixels)
         // Pass 2: draw them, scaled up, into the off-screen texture.
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glViewport(0, 0, fbo_width, fbo_height);
+        glClear(GL_COLOR_BUFFER_BIT); // tiled GPUs then skip reloading the old contents
         glUseProgram(xbr_program);
         bind_quad(xbr_a_position, xbr_a_texcoord);
         glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, 0); SHOW_ERROR
@@ -1134,12 +1142,14 @@ void Render::draw_frame(uint16_t* pixels)
         // Pass 1: blur across, from the game image into a 2x-wide texture.
         glBindFramebuffer(GL_FRAMEBUFFER, soft_fbo);
         glViewport(0, 0, fbo_width, src_height);
+        glClear(GL_COLOR_BUFFER_BIT); // tiled GPUs then skip reloading the old contents
         glUniform2f(soft_u_step, 1.0f / fbo_width, 0.0f);
         glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, 0); SHOW_ERROR
 
         // Pass 2: blur down, from that into the 2x texture.
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glViewport(0, 0, fbo_width, fbo_height);
+        glClear(GL_COLOR_BUFFER_BIT); // tiled GPUs then skip reloading the old contents
         glUniform2f(soft_u_step, 0.0f, 1.0f / fbo_height);
         glBindTexture(GL_TEXTURE_2D, soft_texture);
         glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, 0); SHOW_ERROR
