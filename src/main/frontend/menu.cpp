@@ -130,6 +130,9 @@ void Menu::populate_for_pc()
     menu_video.push_back(ENTRY_HIRES);
     menu_video.push_back(ENTRY_SCALE);
     menu_video.push_back(ENTRY_SCANLINES);
+#if defined(WITH_OPENGL) || defined(WITH_OPENGLES)
+    menu_video.push_back(ENTRY_SMOOTHING);
+#endif
     menu_video.push_back(ENTRY_BACK);
 
     menu_sound.push_back(ENTRY_MUTE);
@@ -690,6 +693,17 @@ void Menu::tick_menu()
                     config.video.scale = 1;
                 restart_video();
             }
+            else if (SELECTED(ENTRY_SMOOTHING))
+            {
+#ifdef WITH_OPENGLES
+                const int max_smoothing = 3; // off, bilinear, sharp bilinear, xBR
+#else
+                const int max_smoothing = 1; // off, bilinear
+#endif
+                if (++config.video.filtering > max_smoothing || config.video.filtering < 0)
+                    config.video.filtering = 0;
+                restart_video();
+            }
             else if (SELECTED(ENTRY_SCANLINES))
             {
                 config.video.scanlines += 10;
@@ -906,6 +920,7 @@ void Menu::refresh_menu()
             else if (SELECTED(ENTRY_SCALE))         set_menu_text(ENTRY_SCALE, Utils::to_string(config.video.scale) + "X");
             else if (SELECTED(ENTRY_HIRES))         set_menu_text(ENTRY_HIRES, config.video.hires ? "ON" : "OFF");
             else if (SELECTED(ENTRY_FPS))           set_menu_text(ENTRY_FPS, FPS_LABELS[config.video.fps]);
+            else if (SELECTED(ENTRY_SMOOTHING))     set_menu_text(ENTRY_SMOOTHING, SMOOTHING_LABELS[config.video.filtering & 3]);
             else if (SELECTED(ENTRY_SCANLINES))     set_menu_text(ENTRY_SCANLINES, config.video.scanlines ? Utils::to_string(config.video.scanlines) +"%": "OFF");
         }
         else if (menu_selected == &menu_sound)

@@ -58,6 +58,8 @@ const static char* ENTRY_WIDESCREEN = "WIDESCREEN ";
 const static char* ENTRY_HIRES = "HIRES ";
 const static char* ENTRY_SCALE = "WINDOW SCALE ";
 const static char* ENTRY_SCANLINES = "SCANLINES ";
+const static char* ENTRY_SMOOTHING = "SMOOTHING ";
+const static char* SMOOTHING_LABELS[] = { "OFF", "BILINEAR", "SHARP", "XBR" };
 
 // Sound Menu
 const static char* ENTRY_MUTE = "SOUND ";

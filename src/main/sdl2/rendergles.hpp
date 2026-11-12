@@ -76,4 +76,16 @@ private:
    int    overlay_tex_w, overlay_tex_h;
    void   draw_touch_overlay();
    void   bind_game_state();
+   void   bind_quad(GLint a_position, GLint a_texcoord);
+
+   // Smoothing (config.video.filtering)
+   enum { SMOOTH_OFF, SMOOTH_BILINEAR, SMOOTH_SHARP, SMOOTH_XBR };
+   int    smoothing;
+   GLuint xbr_program;              // xBR pass, drawn into fbo_texture
+   GLint  xbr_a_position, xbr_a_texcoord;
+   GLuint fbo, fbo_texture;
+   int    fbo_width, fbo_height;
+   GLint  screen_fbo;               // the window's framebuffer
+   bool   init_xbr();
+   void   free_xbr();
 };

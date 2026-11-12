@@ -61,7 +61,11 @@
          Disable for original experience. -->
     <hires>0</hires>
     
-    <!-- Open GL Filtering for Scaling. 0 = Nearest Neighbour. 1 = Linear -->
+    <!-- Smoothing when scaling the image up (OpenGL / OpenGL ES builds; also in the Video menu).
+         0 = Off (nearest neighbour, sharp pixels)
+         1 = Bilinear (soft)
+         2 = Sharp bilinear: even, crisp pixels at any size; blends only their edges (OpenGL ES only)
+         3 = xBR: smooths jagged slopes and curves in the pixel art (OpenGL ES only, more GPU work) -->
     <filtering>0</filtering>
     
     <!-- Use VSync if supported -->
