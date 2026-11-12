@@ -430,13 +430,25 @@ static void main_loop()
     quit_func(0);
 }
 
+// ROM folder given on the command line (-r). Applied after config.xml is loaded, so it takes
+// priority over <rompath> there. Not saved back to config.xml.
+static std::string rom_path_override;
+
 // Very (very) simple command line parser.
 // Returns true if everything is ok to proceed with launching th engine.
 static bool parse_command_line(int argc, char* argv[])
 {
     for (int i = 0; i < argc; i++)
     {
-        if (strcmp(argv[i], "-cfgfile") == 0 && i+1 < argc)
+        if ((strcmp(argv[i], "-r") == 0 || strcmp(argv[i], "-rompath") == 0) && i+1 < argc)
+        {
+            rom_path_override = argv[++i];
+            // The ROM loader appends file names directly, so the folder needs a trailing separator.
+            const char last = rom_path_override.empty() ? 0 : rom_path_override.back();
+            if (last != '/' && last != '\\')
+                rom_path_override += '/';
+        }
+        else if (strcmp(argv[i], "-cfgfile") == 0 && i+1 < argc)
         {
             config.set_config_file(argv[i+1]);
         }
@@ -449,6 +461,7 @@ static bool parse_command_line(int argc, char* argv[])
         {
             std::cout << "Command Line Options:\n\n" <<
                          "-cfgfile: Location and name of config.xml\n" <<
+                         "-r      : Folder containing the ROMs, e.g. -r ..\\roms (also -rompath)\n" <<
                          "-file   : LayOut Editor track data to load\n" << std::endl;
             return false;
         }
@@ -573,6 +586,8 @@ int main(int argc, char* argv[])
     if (ok)
     {
         config.load(); // Load config.XML file
+        if (!rom_path_override.empty())
+            config.data.rom_path = rom_path_override;
         ok = roms.load_revb_roms(config.sound.fix_samples);
 #ifdef __ANDROID__
         if (!ok)
