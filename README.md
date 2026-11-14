@@ -126,6 +126,20 @@ The executable needs glibc 2.31 or newer and the target machine's own SDL2 (buil
     chmod +x cannonball
     ./cannonball
 
+To build both versions into the Windows `build` folder, each in its own subfolder with `config.xml`, `res/` and `roms/`, run:
+
+    powershell -ExecutionPolicy Bypass -File zig-linux.ps1 -Arch x86_64 -BuildFolder build\linux-x86_64
+    powershell -ExecutionPolicy Bypass -File zig-linux.ps1 -Arch arm64  -BuildFolder build\linux-arm64
+
+To copy one to the Linux machine, pack it with Windows' `tar`, which keeps the executable permission (zip files and Windows shares usually lose it):
+
+    tar -czf cannonball-linux-arm64.tar.gz -C build\linux-arm64 cannonball config.xml res roms
+
+Then, on the Linux machine:
+
+    mkdir cannonball && tar -xzf cannonball-linux-arm64.tar.gz -C cannonball
+    cd cannonball && ./cannonball
+
 ### Android
 
 A minimal Android project (SDL2 + NDK, built with Gradle) lives in `mobile/android`. To build a debug APK on Windows, run:
