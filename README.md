@@ -113,6 +113,19 @@ The result is `build/cannonball`. Run it from the `build` folder. Options mirror
 
 **Raspberry Pi 4 / 5 and other ARM boards.** Run the same script on the board, using 64-bit Raspberry Pi OS. On ARM it builds the OpenGL ES 2.0 renderer, the one the Android build uses (`cmake/linux-gles.cmake`, with `libgles-dev`). That suits the Pi's GPU, and it also runs from the console without a desktop, through SDL's KMS/DRM video driver. `--gles` picks this renderer on any machine, and `--no-gles` picks the standard one even on ARM. (`cmake/pi4-opengles.cmake` is the original author's Pi 4 file for cross-compiling from Windows with VisualGDB; the script doesn't use it.)
 
+**Building for Linux on Windows.** `zig-linux.ps1` cross-compiles the Linux version on Windows with Zig, with no Docker, WSL or Linux machine needed. It uses the Zig, CMake and Ninja that `zig-setup.ps1` installs, so run that once first. From the repository root, run:
+
+    powershell -ExecutionPolicy Bypass -File zig-linux.ps1                 # PC (x86_64)
+    powershell -ExecutionPolicy Bypass -File zig-linux.ps1 -Arch arm64     # Raspberry Pi 4 / 5
+
+The script downloads Ubuntu 22.04's SDL2 packages and checks them against pinned SHA-256 hashes; they provide the headers and libraries to link against. It unpacks them into `extern/linux-sysroot-<arch>/` and builds `build-linux-<arch>/`, which contains `cannonball`, `config.xml`, `res/` and `roms/`. Copy that whole folder to the Linux machine. As `linux-setup.sh` does, it builds the standard renderer on x86_64 and OpenGL ES on arm64; `-Renderer standard|gles` overrides that. Other options: `-Clean`, `-BuildType <type>`, `-BuildFolder <name>`, `-NoRoms`.
+
+The executable needs glibc 2.31 or newer and the target machine's own SDL2 (built against 2.0.20), plus `libGLESv2` for the OpenGL ES build. That covers Debian 12, Ubuntu 22.04 and Raspberry Pi OS 12 or newer:
+
+    sudo apt install libsdl2-2.0-0        # and libgles2 for the OpenGL ES build
+    chmod +x cannonball
+    ./cannonball
+
 ### Android
 
 A minimal Android project (SDL2 + NDK, built with Gradle) lives in `mobile/android`. To build a debug APK on Windows, run:

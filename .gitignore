@@ -84,6 +84,20 @@ epr-10328.75
 epr-10330.57
 
 
+#  RES
+saturn_lastwave.wav
+saturn_magicalsoundshower.wav
+saturn_passingbreeze.wav
+saturn_splashwave.wav
+switch_camino.bin
+switch_camino_alt.bin
+switch_cruisingline.bin
+switch_midnighthighway.wav
+switch_outrun_megamix.wav
+switch_radiation.bin
+switch_steponbeat.bin
+switch_steponbeat_md.bin
+
 #################
 ## Other working directories
 #################
@@ -272,6 +286,7 @@ old_version
 #################
 
 build/
+build-linux-*/
 extern/
 logs/
 zig-windows.cmake
