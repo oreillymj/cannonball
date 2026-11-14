@@ -33,7 +33,7 @@
 .PARAMETER Clean
     Delete the build folder first.
 .PARAMETER NoRoms
-    Don't copy the ROMs from .\roms into the output.
+    Leave the ROMs in .\roms out of the output folder and the -Deb package.
 .PARAMETER Deb
     Also make a Debian package (cannonball_<version>_<amd64|arm64>.deb in the
     build folder) for Ubuntu, Debian and Raspberry Pi OS. It installs:
@@ -43,12 +43,11 @@
       /usr/share/games/cannonball/               config.xml (default), res/
       /usr/share/applications/cannonball.desktop menu entry (Games)
       /usr/share/icons/hicolor/256x256/apps/cannonball.png
-    ROMs are not included unless -DebRoms is given; otherwise each user puts
-    them in ~/.local/share/cannonball/roms. Install on the target with:
+      /usr/share/games/cannonball/roms/          the ROMs from .\roms, if any
+                                                 (leave them out with -NoRoms)
+    A user's own ROMs in ~/.local/share/cannonball/roms take priority over the
+    packaged ones. Install on the target with:
       sudo apt install ./cannonball_<version>_<arch>.deb
-.PARAMETER DebRoms
-    Put the ROMs from .\roms in the package (/usr/share/games/cannonball/roms),
-    used when a user has none of their own. For your own machines only.
 .PARAMETER Maintainer
     Maintainer field of the package, "Name <email>". Default: the name and email
     git puts on your commits.
@@ -73,7 +72,6 @@ param(
     [switch]$Clean,
     [switch]$NoRoms,
     [switch]$Deb,
-    [switch]$DebRoms,
     [string]$Maintainer,
     [switch]$NoPause
 )
@@ -363,6 +361,10 @@ if (-not $NoRoms) {
     if ($romFiles.Count) { Write-Host "Copied $($romFiles.Count) ROM file(s) to $romDestDir" }
     else                 { Write-Warning 'No ROMs in .\roms; add them to roms\ on the Linux machine.' }
 }
+else {
+    # Remove any copied by an earlier build.
+    Get-ChildItem -Path $romDestDir -File | Where-Object { $_.Name -ne 'roms.txt' } | Remove-Item -Force
+}
 
 # ------------------------------------------------------------
 # Debian package (-Deb)
@@ -525,11 +527,14 @@ if ($Deb) {
     foreach ($f in Get-ChildItem -Path (Join-Path $buildDir 'res') -File) {
         Add-Entry "$share/res/$($f.Name)" $f.FullName
     }
-    if ($DebRoms) {
-        $roms = @(Get-ChildItem -Path (Join-Path $SCRIPT_DIR 'roms') -File | Where-Object { $_.Name -ne 'roms.txt' })
-        if (-not $roms) { Write-Warning '-DebRoms: no ROMs in .\roms, so none are packaged.' }
-        foreach ($f in $roms) { Add-Entry "$share/roms/$($f.Name)" $f.FullName }
+    # ROMs from .\roms, unless -NoRoms. Without any, each user adds their own.
+    $debRoms = @()
+    if (-not $NoRoms) {
+        $debRoms = @(Get-ChildItem -Path (Join-Path $SCRIPT_DIR 'roms') -File -ErrorAction SilentlyContinue |
+                     Where-Object { $_.Name -ne 'roms.txt' })
     }
+    foreach ($f in $debRoms) { Add-Entry "$share/roms/$($f.Name)" $f.FullName }
+    $debHasRoms = ($debRoms.Count -gt 0)
     Add-Entry './usr/share/applications/cannonball.desktop' $desktop
     Add-Entry './usr/share/icons/hicolor/256x256/apps/cannonball.png' (Join-Path $SCRIPT_DIR 'res\icon.png')
 
@@ -553,7 +558,7 @@ Description: Enhanced OutRun engine
  CannonBall runs Sega's 1986 arcade game OutRun, translated from the original
  arcade code to C++, with optional enhancements such as widescreen, higher
  resolution, smoothing and time trial modes. It needs the original OutRun
- Revision B arcade ROMs$(if ($DebRoms) { '.' } else { ', which are not included: each user copies them to\n ~/.local/share/cannonball/roms.' })
+ Revision B arcade ROMs$(if ($debHasRoms) { ', which are included.' } else { ', which are not included: each user copies them to\n ~/.local/share/cannonball/roms.' })
  .
  Cross-compiled on Windows with Zig ($(if ($gles) { 'OpenGL ES renderer' } else { 'standard renderer' })).
 
@@ -584,7 +589,7 @@ Description: Enhanced OutRun engine
 
     Write-Host "Package:   cannonball $version ($debArch), $($entries.Count) files, $installedKiB KiB installed"
     Write-Host "Depends:   $depends"
-    Write-Host "ROMs:      $(if ($DebRoms) { 'included' } else { 'not included' })"
+    Write-Host "ROMs:      $(if ($debHasRoms) { "$($debRoms.Count) included" } elseif ($NoRoms) { 'left out (-NoRoms)' } else { 'none in .\roms, so not included' })"
 }
 
 # ------------------------------------------------------------
@@ -617,7 +622,7 @@ if ($debFile) {
     Write-Host 'Install it on the Linux machine (apt also installs SDL2 if needed):'
     Write-Host "  sudo apt install ./$([IO.Path]::GetFileName($debFile))"
     Write-Host 'Then start CannonBall from the Games menu, or run: cannonball'
-    if (-not $DebRoms) { Write-Host 'Each user puts the ROMs in ~/.local/share/cannonball/roms' }
+    if (-not $debHasRoms) { Write-Host 'Each user puts the ROMs in ~/.local/share/cannonball/roms' }
 }
 
 Finish-Script 0

@@ -156,10 +156,11 @@ CannonBall then appears in the Games section of the applications menu, or you ca
 | `/usr/games/cannonball` | Launcher script |
 | `/usr/lib/games/cannonball/cannonball` | The game |
 | `/usr/share/games/cannonball/` | Default `config.xml`, `res/` and `roms.txt` |
+| `/usr/share/games/cannonball/roms/` | The ROMs from `roms/`, if you have them (not with `-NoRoms`) |
 | `/usr/share/applications/cannonball.desktop` | Menu entry |
 | `/usr/share/icons/hicolor/256x256/apps/cannonball.png` | Icon |
 
-The game reads its files from, and saves settings and high scores to, the folder it runs in. So the launcher runs it from `~/.local/share/cannonball`, copying the default `config.xml` there on first run. ROMs are not included: each user copies them into `~/.local/share/cannonball/roms`, and the launcher shows a message if they are missing. For your own machines, `-DebRoms` puts the ROMs from `roms/` into the package instead. `-Maintainer "Name <email>"` sets the package's maintainer; by default it is the name and email on your git commits. Remove the package with `sudo apt remove cannonball`.
+The game reads its files from, and saves settings and high scores to, the folder it runs in. So the launcher runs it from `~/.local/share/cannonball`, copying the default `config.xml` there on first run. If `roms/` has the ROMs, they go into the package too, installed in `/usr/share/games/cannonball/roms/` for every user, so the game runs straight after installing. `-NoRoms` leaves them out. A user's own ROMs in `~/.local/share/cannonball/roms` take priority over the packaged ones. If there are none in either place, the launcher shows a message saying where to put them. `-Maintainer "Name <email>"` sets the package's maintainer; by default it is the name and email on your git commits. Remove the package with `sudo apt remove cannonball`.
 
 ### Android
 
