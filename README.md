@@ -140,6 +140,27 @@ Then, on the Linux machine:
     mkdir cannonball && tar -xzf cannonball-linux-arm64.tar.gz -C cannonball
     cd cannonball && ./cannonball
 
+**Debian package.** Add `-Deb` to make an installable package for Ubuntu, Debian and Raspberry Pi OS. It is built on Windows too, with no Linux tools:
+
+    powershell -ExecutionPolicy Bypass -File zig-linux.ps1 -Arch x86_64 -BuildFolder build\linux-x86_64 -Deb
+    powershell -ExecutionPolicy Bypass -File zig-linux.ps1 -Arch arm64  -BuildFolder build\linux-arm64  -Deb
+
+This writes `cannonball_<version>_amd64.deb` or `cannonball_<version>_arm64.deb` into the build folder. On the Linux machine, install it with `apt`, which also installs SDL2 (and `libgles2`) if they are missing:
+
+    sudo apt install ./cannonball_<version>_arm64.deb
+
+CannonBall then appears in the Games section of the applications menu, or you can run `cannonball`. The package installs:
+
+| Path | Contents |
+|---|---|
+| `/usr/games/cannonball` | Launcher script |
+| `/usr/lib/games/cannonball/cannonball` | The game |
+| `/usr/share/games/cannonball/` | Default `config.xml`, `res/` and `roms.txt` |
+| `/usr/share/applications/cannonball.desktop` | Menu entry |
+| `/usr/share/icons/hicolor/256x256/apps/cannonball.png` | Icon |
+
+The game reads its files from, and saves settings and high scores to, the folder it runs in. So the launcher runs it from `~/.local/share/cannonball`, copying the default `config.xml` there on first run. ROMs are not included: each user copies them into `~/.local/share/cannonball/roms`, and the launcher shows a message if they are missing. For your own machines, `-DebRoms` puts the ROMs from `roms/` into the package instead. `-Maintainer "Name <email>"` sets the package's maintainer; by default it is the name and email on your git commits. Remove the package with `sudo apt remove cannonball`.
+
 ### Android
 
 A minimal Android project (SDL2 + NDK, built with Gradle) lives in `mobile/android`. To build a debug APK on Windows, run:

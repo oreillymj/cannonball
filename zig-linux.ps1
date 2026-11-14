@@ -34,6 +34,24 @@
     Delete the build folder first.
 .PARAMETER NoRoms
     Don't copy the ROMs from .\roms into the output.
+.PARAMETER Deb
+    Also make a Debian package (cannonball_<version>_<amd64|arm64>.deb in the
+    build folder) for Ubuntu, Debian and Raspberry Pi OS. It installs:
+      /usr/games/cannonball                      launcher (runs the game from
+                                                 ~/.local/share/cannonball)
+      /usr/lib/games/cannonball/cannonball       the executable
+      /usr/share/games/cannonball/               config.xml (default), res/
+      /usr/share/applications/cannonball.desktop menu entry (Games)
+      /usr/share/icons/hicolor/256x256/apps/cannonball.png
+    ROMs are not included unless -DebRoms is given; otherwise each user puts
+    them in ~/.local/share/cannonball/roms. Install on the target with:
+      sudo apt install ./cannonball_<version>_<arch>.deb
+.PARAMETER DebRoms
+    Put the ROMs from .\roms in the package (/usr/share/games/cannonball/roms),
+    used when a user has none of their own. For your own machines only.
+.PARAMETER Maintainer
+    Maintainer field of the package, "Name <email>". Default: the name and email
+    git puts on your commits.
 .PARAMETER NoPause
     Don't wait for ENTER at the end.
 
@@ -41,6 +59,8 @@
     powershell -ExecutionPolicy Bypass -File zig-linux.ps1
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File zig-linux.ps1 -Arch arm64
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File zig-linux.ps1 -Arch arm64 -Deb
 #>
 param(
     [ValidateSet('x86_64', 'arm64')]
@@ -52,6 +72,9 @@ param(
     [string]$BuildFolder,
     [switch]$Clean,
     [switch]$NoRoms,
+    [switch]$Deb,
+    [switch]$DebRoms,
+    [string]$Maintainer,
     [switch]$NoPause
 )
 
@@ -248,35 +271,35 @@ else {
 $sysroot = Join-Path $externDir "linux-sysroot-$Arch"
 New-Item -ItemType Directory -Path $sysroot -Force | Out-Null
 
-foreach ($deb in $pkgs.Debs) {
-    if ($deb.Gles -and -not $gles) { continue }
+foreach ($pkg in $pkgs.Debs) {
+    if ($pkg.Gles -and -not $gles) { continue }
 
-    $debFile = [Uri]::UnescapeDataString([IO.Path]::GetFileName($deb.Path))
-    $marker  = Join-Path $sysroot ".$($deb.Name)"
-    if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $debFile)) {
-        Write-Host "$($deb.Name): already unpacked"
+    $pkgFile = [Uri]::UnescapeDataString([IO.Path]::GetFileName($pkg.Path))
+    $marker  = Join-Path $sysroot ".$($pkg.Name)"
+    if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $pkgFile)) {
+        Write-Host "$($pkg.Name): already unpacked"
         continue
     }
 
-    Write-Host "$($deb.Name):"
-    $file = Get-PinnedFile "$($pkgs.Base)/$($deb.Path)" $deb.Sha256
+    Write-Host "$($pkg.Name):"
+    $file = Get-PinnedFile "$($pkgs.Base)/$($pkg.Path)" $pkg.Sha256
 
     # A .deb is an ar archive holding data.tar.* (zstd on Ubuntu 22.04); tar.exe
     # reads both. Only regular files are taken: the packages' symlinks aren't needed.
-    $staging = Join-Path $externDir "_staging_$($deb.Name)"
+    $staging = Join-Path $externDir "_staging_$($pkg.Name)"
     if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
     New-Item -ItemType Directory -Path $staging -Force | Out-Null
 
     & $tarExe -xf $file -C $staging
-    if ($LASTEXITCODE -ne 0) { throw "Failed to unpack $debFile (tar exit code $LASTEXITCODE)." }
+    if ($LASTEXITCODE -ne 0) { throw "Failed to unpack $pkgFile (tar exit code $LASTEXITCODE)." }
     $data = Get-ChildItem -Path $staging -Filter 'data.tar*' | Select-Object -First 1
-    if (-not $data) { throw "$debFile contains no data archive." }
+    if (-not $data) { throw "$pkgFile contains no data archive." }
 
-    & $tarExe -xf $data.FullName -C $sysroot @($deb.Members)
-    if ($LASTEXITCODE -ne 0) { throw "Failed to unpack $($data.Name) from $debFile (tar exit code $LASTEXITCODE)." }
+    & $tarExe -xf $data.FullName -C $sysroot @($pkg.Members)
+    if ($LASTEXITCODE -ne 0) { throw "Failed to unpack $($data.Name) from $pkgFile (tar exit code $LASTEXITCODE)." }
 
     Remove-Item -Recurse -Force $staging
-    Set-Content -Path $marker -Value $debFile -Encoding ASCII
+    Set-Content -Path $marker -Value $pkgFile -Encoding ASCII
     Write-Host '  SHA-256 verified, unpacked.'
 }
 
@@ -342,6 +365,229 @@ if (-not $NoRoms) {
 }
 
 # ------------------------------------------------------------
+# Debian package (-Deb)
+#
+# A .deb is an ar archive of three members: debian-binary ("2.0"),
+# control.tar.gz (package metadata) and data.tar.gz (the files, with paths
+# from /). tar.exe builds the two tars from an mtree file list, which sets
+# Linux owners (root) and permissions that NTFS can't hold; the ar wrapper is
+# written here. No Linux tools needed.
+# ------------------------------------------------------------
+
+# The installed game is read-only, but CannonBall reads config.xml, res/ and
+# roms/ from, and saves settings and high scores to, the current folder. So the
+# launcher runs it from a per-user folder, set up on first run.
+$DEB_LAUNCHER = @'
+#!/bin/sh
+# CannonBall launcher (installed by the cannonball package).
+# The game reads config.xml, res/ and roms/ from the current folder and saves
+# its settings and high scores there, so run it from a per-user folder.
+LIB=/usr/lib/games/cannonball
+SHARE=/usr/share/games/cannonball
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/cannonball"
+
+mkdir -p "$DATA/roms" || exit 1
+cd "$DATA" || exit 1
+[ -e config.xml ]     || cp "$SHARE/config.xml" config.xml
+[ -e res ]            || ln -s "$SHARE/res" res
+[ -e roms/roms.txt ]  || cp "$SHARE/roms.txt" roms/roms.txt 2>/dev/null
+
+# Your own ROMs in $DATA/roms, else any that came with the package.
+ROMS=roms/
+if ! find roms/ -maxdepth 1 -type f ! -name roms.txt | grep -q .; then
+    if [ -d "$SHARE/roms" ]; then
+        ROMS="$SHARE/roms/"
+    else
+        msg="CannonBall needs the OutRun Revision B ROMs (listed in roms.txt). Copy them to $DATA/roms"
+        echo "$msg" >&2
+        zenity --error --title=CannonBall --text="$msg" 2>/dev/null ||
+            kdialog --error "$msg" 2>/dev/null ||
+            notify-send CannonBall "$msg" 2>/dev/null ||
+            xmessage "$msg" 2>/dev/null
+        exit 1
+    fi
+fi
+
+exec "$LIB/cannonball" -r "$ROMS" "$@"
+'@
+
+$DEB_DESKTOP = @'
+[Desktop Entry]
+Type=Application
+Name=CannonBall
+GenericName=Arcade racing game
+Comment=Enhanced OutRun engine
+Exec=cannonball
+Icon=cannonball
+Terminal=false
+Categories=Game;ArcadeGame;
+Keywords=OutRun;racing;arcade;driving;
+'@
+
+function Write-LfFile([string]$Path, [string]$Text) {
+    [IO.File]::WriteAllText($Path, ($Text -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding $false))
+}
+
+# mtree escapes special characters as \ooo octal.
+function ConvertTo-MtreePath([string]$Path) {
+    return ($Path -replace '\\', '\134' -replace ' ', '\040' -replace '#', '\043')
+}
+
+# $Entries: objects with Path ('./usr/...'), Src (file on this machine), Mode ('0755').
+# Parent folders are added automatically.
+function New-DebTar([string]$Path, $Entries, [long]$MTime) {
+    $dirs = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
+    foreach ($e in $Entries) {
+        $p = $e.Path
+        while (($i = $p.LastIndexOf('/')) -gt 0) { $p = $p.Substring(0, $i); [void]$dirs.Add($p) }
+    }
+    $common = "uid=0 gid=0 uname=root gname=root time=$MTime.0"
+    $lines  = @('#mtree')
+    foreach ($d in $dirs)    { $lines += "$(ConvertTo-MtreePath $d) type=dir mode=0755 $common" }
+    foreach ($e in $Entries) {
+        $lines += "$(ConvertTo-MtreePath $e.Path) type=file mode=$($e.Mode) $common contents=$(ConvertTo-MtreePath (ConvertTo-CMakePath $e.Src))"
+    }
+    $spec = "$Path.mtree"
+    Write-LfFile $spec (($lines -join "`n") + "`n")
+    & $tarExe -czf $Path --format=ustar "@$spec"
+    if ($LASTEXITCODE -ne 0) { throw "tar failed creating $Path (exit code $LASTEXITCODE)." }
+    Remove-Item -Force $spec
+}
+
+# ar archive: "!<arch>\n", then per member a 60-byte text header and the data,
+# padded to an even length.
+function New-ArArchive([string]$Path, [string[]]$Members, [long]$MTime) {
+    $ascii = [Text.Encoding]::ASCII
+    $out = [IO.File]::Create($Path)
+    try {
+        $b = $ascii.GetBytes("!<arch>`n"); $out.Write($b, 0, $b.Length)
+        foreach ($m in $Members) {
+            $data = [IO.File]::ReadAllBytes($m)
+            $h = ('{0,-16}{1,-12}{2,-6}{3,-6}{4,-8}{5,-10}' -f
+                  [IO.Path]::GetFileName($m), $MTime, 0, 0, '100644', $data.Length) + '`' + "`n"
+            $b = $ascii.GetBytes($h); $out.Write($b, 0, $b.Length)
+            $out.Write($data, 0, $data.Length)
+            if ($data.Length % 2) { $out.WriteByte(10) }
+        }
+    }
+    finally { $out.Close() }
+}
+
+function Get-GitValue([string[]]$GitArgs) {
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return $null }
+    $v = & git -C $SCRIPT_DIR @GitArgs 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $v) { return $null }
+    return ([string]$v).Trim()
+}
+
+$debFile = $null
+if ($Deb) {
+    Write-Section 'Making the Debian package'
+
+    $debArch = @{ 'x86_64' = 'amd64'; 'arm64' = 'arm64' }[$Arch]
+
+    # Version: the game's own (from the About menu) + the commit it was built from.
+    $baseVersion = '0.0'
+    $hit = Select-String -Path (Join-Path $SCRIPT_DIR 'src\main\frontend\menu.cpp') `
+                         -Pattern 'CANNONBALL (\d+\.\d+)' | Select-Object -First 1
+    if ($hit) { $baseVersion = $hit.Matches[0].Groups[1].Value }
+    $commitDate = Get-GitValue @('log', '-1', '--format=%cd', '--date=format:%Y%m%d')
+    $commitSha  = Get-GitValue @('rev-parse', '--short', 'HEAD')
+    $commitTime = Get-GitValue @('log', '-1', '--format=%ct')
+    if ($commitDate -and $commitSha) { $version = "$baseVersion+git$commitDate.$commitSha" }
+    else                             { $version = "$baseVersion+$((Get-Date).ToString('yyyyMMdd'))" }
+    $mtime = if ($commitTime) { [long]$commitTime } else { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+
+    if (-not $Maintainer) {
+        # The name and email git puts on your commits ("Name <email> <time> <zone>").
+        $ident = Get-GitValue @('var', 'GIT_AUTHOR_IDENT')
+        $Maintainer = if ($ident -match '^(.+? <[^>]+>)') { $Matches[1] } else { 'CannonBall builder <nobody@localhost>' }
+    }
+
+    $work = Join-Path $buildDir 'deb-work'
+    if (Test-Path $work) { Remove-Item -Recurse -Force $work }
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+
+    $launcher = Join-Path $work 'cannonball.sh'
+    $desktop  = Join-Path $work 'cannonball.desktop'
+    Write-LfFile $launcher $DEB_LAUNCHER
+    Write-LfFile $desktop  $DEB_DESKTOP
+
+    $share   = './usr/share/games/cannonball'
+    $entries = New-Object System.Collections.Generic.List[object]
+    function Add-Entry([string]$Path, [string]$Src, [string]$Mode = '0644') {
+        $entries.Add([pscustomobject]@{ Path = $Path; Src = $Src; Mode = $Mode })
+    }
+    Add-Entry './usr/games/cannonball'                $launcher '0755'
+    Add-Entry './usr/lib/games/cannonball/cannonball' (Join-Path $buildDir 'cannonball') '0755'
+    Add-Entry "$share/config.xml"                     (Join-Path $buildDir 'config.xml')
+    Add-Entry "$share/roms.txt"                       (Join-Path $SCRIPT_DIR 'roms\roms.txt')
+    foreach ($f in Get-ChildItem -Path (Join-Path $buildDir 'res') -File) {
+        Add-Entry "$share/res/$($f.Name)" $f.FullName
+    }
+    if ($DebRoms) {
+        $roms = @(Get-ChildItem -Path (Join-Path $SCRIPT_DIR 'roms') -File | Where-Object { $_.Name -ne 'roms.txt' })
+        if (-not $roms) { Write-Warning '-DebRoms: no ROMs in .\roms, so none are packaged.' }
+        foreach ($f in $roms) { Add-Entry "$share/roms/$($f.Name)" $f.FullName }
+    }
+    Add-Entry './usr/share/applications/cannonball.desktop' $desktop
+    Add-Entry './usr/share/icons/hicolor/256x256/apps/cannonball.png' (Join-Path $SCRIPT_DIR 'res\icon.png')
+
+    $installedKiB = [long][Math]::Ceiling((($entries | ForEach-Object { (Get-Item $_.Src).Length } |
+                                            Measure-Object -Sum).Sum) / 1024)
+
+    $depends = "libc6 (>= $GLIBC_VERSION), libsdl2-2.0-0 (>= 2.0.20)"
+    if ($gles) { $depends += ', libgles2' }
+
+    $control = @"
+Package: cannonball
+Version: $version
+Architecture: $debArch
+Maintainer: $Maintainer
+Installed-Size: $installedKiB
+Depends: $depends
+Section: games
+Priority: optional
+Homepage: https://github.com/djyt/cannonball
+Description: Enhanced OutRun engine
+ CannonBall runs Sega's 1986 arcade game OutRun, translated from the original
+ arcade code to C++, with optional enhancements such as widescreen, higher
+ resolution, smoothing and time trial modes. It needs the original OutRun
+ Revision B arcade ROMs$(if ($DebRoms) { '.' } else { ', which are not included: each user copies them to\n ~/.local/share/cannonball/roms.' })
+ .
+ Cross-compiled on Windows with Zig ($(if ($gles) { 'OpenGL ES renderer' } else { 'standard renderer' })).
+
+"@ -replace '\\n', "`n"
+    $md5sums = ($entries | ForEach-Object {
+        "$((Get-FileHash -Algorithm MD5 -LiteralPath $_.Src).Hash.ToLower())  $($_.Path.Substring(2))"
+    }) -join "`n"
+
+    $controlFile = Join-Path $work 'control'
+    $md5File     = Join-Path $work 'md5sums'
+    Write-LfFile $controlFile ($control.TrimEnd() + "`n")
+    Write-LfFile $md5File ($md5sums + "`n")
+
+    $binaryFile = Join-Path $work 'debian-binary'
+    Write-LfFile $binaryFile "2.0`n"
+
+    $controlTar = Join-Path $work 'control.tar.gz'
+    $dataTar    = Join-Path $work 'data.tar.gz'
+    New-DebTar $controlTar @(
+        [pscustomobject]@{ Path = './control'; Src = $controlFile; Mode = '0644' },
+        [pscustomobject]@{ Path = './md5sums'; Src = $md5File;     Mode = '0644' }) $mtime
+    New-DebTar $dataTar $entries $mtime
+
+    $debFile = Join-Path $buildDir "cannonball_$($version)_$debArch.deb"
+    Get-ChildItem -Path $buildDir -Filter 'cannonball_*.deb' | Remove-Item -Force
+    New-ArArchive $debFile @($binaryFile, $controlTar, $dataTar) $mtime
+    Remove-Item -Recurse -Force $work
+
+    Write-Host "Package:   cannonball $version ($debArch), $($entries.Count) files, $installedKiB KiB installed"
+    Write-Host "Depends:   $depends"
+    Write-Host "ROMs:      $(if ($DebRoms) { 'included' } else { 'not included' })"
+}
+
+# ------------------------------------------------------------
 # Result
 # ------------------------------------------------------------
 
@@ -363,5 +609,15 @@ Write-Host '  ./cannonball'
 Write-Host
 Write-Host 'Tip: tar keeps the executable bit, e.g. from this folder:'
 Write-Host "  tar -czf cannonball-linux-$Arch.tar.gz -C $BuildFolder cannonball config.xml res roms"
+
+if ($debFile) {
+    Write-Host
+    Write-Host 'Debian package (Ubuntu, Debian, Raspberry Pi OS):'
+    Write-Host "  $debFile"
+    Write-Host 'Install it on the Linux machine (apt also installs SDL2 if needed):'
+    Write-Host "  sudo apt install ./$([IO.Path]::GetFileName($debFile))"
+    Write-Host 'Then start CannonBall from the Games menu, or run: cannonball'
+    if (-not $DebRoms) { Write-Host 'Each user puts the ROMs in ~/.local/share/cannonball/roms' }
+}
 
 Finish-Script 0
