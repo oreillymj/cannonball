@@ -455,10 +455,17 @@ static void web_frame()
     static int    fps_frames = 0;
     static int    render_gen = -1;
 
+    // EXIT from the menu: a web page can't close itself, and the game can't be restarted in
+    // place (its state is all global). Stop, and let the page reload, which shows the start
+    // screen again (the files come from the browser's cache, so it's quick).
     if (state == STATE_QUIT)
     {
         emscripten_cancel_main_loop();
-        quit_func(0);
+        audio.stop_audio();
+        EM_ASM({
+            if (Module.onGameExit) Module.onGameExit();
+            else location.reload();
+        });
         return;
     }
 

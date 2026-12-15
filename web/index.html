@@ -210,8 +210,16 @@
     onAbort: function (what) {
       showError('CannonBall stopped: ' + what + '. Reload the page to restart.');
     },
+    // EXIT in the game's menu: reload, which brings back the start screen.
+    onGameExit: function () {
+      started = false;
+      overlay.hidden = false;
+      statusEl.className = '';
+      statusEl.textContent = 'Restarting…';
+      location.reload();
+    },
     onExit: function () {
-      showError('CannonBall has closed. Reload the page to play again.');
+      Module.onGameExit();
     },
   };
 
