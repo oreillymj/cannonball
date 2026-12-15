@@ -44,6 +44,13 @@
 #include <unistd.h>
 #endif
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#define WEB_BUILD 1
+#else
+#define WEB_BUILD 0
+#endif
+
 // ------------------------------------------------------------------------------------------------
 // Initialize Shared Variables
 // ------------------------------------------------------------------------------------------------
@@ -95,7 +102,8 @@ static void process_events(void)
         {
             case SDL_KEYDOWN:
                 // Handle key presses.
-                if (event.key.keysym.sym == SDLK_ESCAPE)
+                // (In a browser, Esc leaves full screen, so there it opens the menu: see Input.)
+                if (event.key.keysym.sym == SDLK_ESCAPE && !WEB_BUILD)
                     state = STATE_QUIT;
 #ifdef __ANDROID__
                 // Back on the main menu closes the app, as Android users expect
@@ -430,6 +438,67 @@ static void main_loop()
     quit_func(0);
 }
 
+#ifdef __EMSCRIPTEN__
+// ------------------------------------------------------------------------------------------------
+// Browser (WebAssembly) frame loop.
+//
+// A web page can't loop forever: the canvas is only shown, and input and audio events are only
+// delivered, when the code returns to the browser. So instead of main_loop(), the browser calls
+// web_frame() once per display refresh (requestAnimationFrame, which also gives smooth, tear-free
+// output). A game frame runs whenever one is due, so the game keeps its speed on 60, 75, 120 or
+// 144Hz displays; at 60Hz, the 2ms allowance means exactly one game frame per refresh.
+// ------------------------------------------------------------------------------------------------
+static void web_frame()
+{
+    static double next      = 0;    // When the next game frame is due (ms)
+    static double fps_start = 0;
+    static int    fps_frames = 0;
+    static int    render_gen = -1;
+
+    if (state == STATE_QUIT)
+    {
+        emscripten_cancel_main_loop();
+        quit_func(0);
+        return;
+    }
+
+    // SDL ties SDL_GL_SetSwapInterval() to the browser's main loop timing; a renderer restart
+    // (Video menu) may change it. Keep requestAnimationFrame.
+    if (video.renderer_generation != render_gen)
+    {
+        render_gen = video.renderer_generation;
+        emscripten_set_main_loop_timing(EM_TIMING_RAF, 1);
+    }
+
+    const double now = emscripten_get_now();
+    const double ms  = 1000.0 / config.fps;
+
+    // First frame, or behind by more than a frame (a slow device, a hidden tab): don't try to
+    // catch up, which would run the game fast for a while. Just carry on from now.
+    if (next == 0 || now - next > ms)
+        next = now;
+
+    if (now + 2.0 < next)
+        return;                     // Not due yet (displays faster than the game's frame rate)
+    next += ms;
+
+    tick();
+    video.prepare_frame();
+    video.render_frame();
+
+    if (config.video.fps_count)
+    {
+        fps_frames++;
+        if (now - fps_start >= 1000.0)
+        {
+            fps_counter = fps_frames;
+            fps_frames  = 0;
+            fps_start   = now;
+        }
+    }
+}
+#endif
+
 // ROM folder given on the command line (-r). Applied after config.xml is loaded, so it takes
 // priority over <rompath> there. Not saved back to config.xml.
 static std::string rom_path_override;
@@ -612,7 +681,9 @@ int main(int argc, char* argv[])
         std::cout << "Unable to load controller mapping" << std::endl;
 
     // Initialize timer and video systems
-    if (SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC) == -1)
+    // Force feedback is optional: some SDL builds (the browser's, for one) don't have it.
+    if (SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC) == -1 &&
+        SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) == -1)
     {
         std::cerr << "SDL Initialization Failed: " << SDL_GetError() << std::endl;
         return 1;
@@ -658,7 +729,11 @@ int main(int argc, char* argv[])
     // Populate menus
     menu = new Menu();
     menu->populate();
+#ifdef __EMSCRIPTEN__
+    emscripten_set_main_loop(web_frame, 0, 1);   // The browser calls web_frame(); doesn't return
+#else
     main_loop();  // Loop until we quit the app
+#endif
 
     // Never Reached
     return 0;

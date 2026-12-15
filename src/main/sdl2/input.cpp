@@ -277,6 +277,19 @@ void Input::handle_key(const int key, const bool is_pressed)
             keys[MENU] = is_pressed;
             break;
 
+#ifdef __EMSCRIPTEN__
+        // Browser: Esc opens the menu instead of quitting (see main.cpp). F5 reloads the page
+        // in most browsers, and Enter is the obvious key to start or select.
+        case SDLK_ESCAPE:
+            keys[MENU] = is_pressed;
+            break;
+
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+            keys[START] = is_pressed;
+            break;
+#endif
+
 #ifdef __ANDROID__
         // TV remote (see MainActivity.dispatchKeyEvent): the centre / Enter button selects,
         // Back goes back one menu level (or to the menu from a game), as does the Menu button.

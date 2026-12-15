@@ -460,7 +460,17 @@ bool Render::init(int src_width, int src_height,
 	if (!RenderBase::sdl_screen_size())
 		return false;
 
+#ifdef __EMSCRIPTEN__
+	// Browser: draw into a fixed-size canvas, which the web page scales to fit its window (and
+	// to full screen). A fullscreen window can't be opened without a click, and the page size
+	// changes all the time. 1920x1080 is sharp at the usual sizes; the smoothing modes still
+	// work at this resolution.
+	scn_width  = 1920;
+	scn_height = 1080;
+	int flags = SDL_WINDOW_OPENGL;
+#else
 	int flags = SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP;
+#endif
 
     const int bpp = 32;
 
@@ -473,7 +483,11 @@ bool Render::init(int src_width, int src_height,
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
 
+#ifdef __EMSCRIPTEN__
+	window = SDL_CreateWindow("Cannonball", 0, 0, scn_width, scn_height, flags);
+#else
 	window = SDL_CreateWindow("Cannonball", 0, 0, 0, 0, flags);
+#endif
 
     glcontext = SDL_GL_CreateContext(window);
 

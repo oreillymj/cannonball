@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CannonBall</title>
+<!--
+    CannonBall web launcher. web-build.ps1 copies this next to cannonball.js,
+    cannonball.wasm and cannonball.data (the game's files and ROMs).
+
+    The game starts after a click or key press: browsers only allow sound after
+    the user has interacted with the page. Gamepads work through the browser's
+    Gamepad API, which only shows a pad to the page once a button is pressed.
+-->
+<style>
+  :root {
+    --bg: #0b0d12;
+    --panel: #151923;
+    --text: #e8eaf0;
+    --muted: #9aa3b5;
+    --accent: #ff4f6d;
+    --ok: #4fd18b;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 8px 16px;
+    background: var(--panel);
+  }
+  h1 {
+    margin: 0;
+    font-size: 18px;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+  }
+  #pads { color: var(--muted); flex: 1; min-width: 12em; }
+  #pads.connected { color: var(--ok); }
+  button {
+    font: inherit;
+    color: var(--text);
+    background: #262c3a;
+    border: 1px solid #3a4256;
+    border-radius: 6px;
+    padding: 5px 12px;
+    cursor: pointer;
+  }
+  button:hover { background: #313a4d; }
+  #stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    background: #000;
+  }
+  #canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;          /* keep the game's shape at any window size */
+    outline: none;
+  }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: 16px;
+    text-align: center;
+    background: rgba(0, 0, 0, 0.75);
+    cursor: pointer;
+  }
+  #overlay[hidden] { display: none; }
+  #status { font-size: 20px; }
+  #progress {
+    width: min(320px, 80%);
+    height: 6px;
+    background: #262c3a;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  #bar { width: 0; height: 100%; background: var(--accent); transition: width 0.2s; }
+  #help {
+    color: var(--muted);
+    max-width: 36em;
+  }
+  kbd {
+    font: 12px ui-monospace, Consolas, monospace;
+    background: #262c3a;
+    border: 1px solid #3a4256;
+    border-radius: 4px;
+    padding: 1px 5px;
+    color: var(--text);
+  }
+  .error { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>CANNONBALL</h1>
+  <span id="pads">No gamepad: press a button on yours to connect it</span>
+  <button id="fullscreen" type="button">Full screen</button>
+</header>
+
+<div id="stage">
+  <canvas id="canvas" width="1920" height="1080" tabindex="-1"></canvas>
+  <div id="overlay">
+    <div id="status">Loading…</div>
+    <div id="progress"><div id="bar"></div></div>
+    <div id="help">
+      Keys: <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> steer and menus,
+      <kbd>Z</kbd> accelerate, <kbd>X</kbd> brake, <kbd>Space</kbd> gear,
+      <kbd>1</kbd> or <kbd>Enter</kbd> start, <kbd>Esc</kbd> menu.<br>
+      Gamepads: press any button once so the browser shows it to the game.
+    </div>
+  </div>
+</div>
+
+<script>
+  const overlay = document.getElementById('overlay');
+  const statusEl = document.getElementById('status');
+  const bar = document.getElementById('bar');
+  const canvas = document.getElementById('canvas');
+  const stage = document.getElementById('stage');
+  const padsEl = document.getElementById('pads');
+
+  let ready = false;     // runtime and data loaded
+  let started = false;
+
+  function showError(text) {
+    overlay.hidden = false;
+    statusEl.textContent = text;
+    statusEl.className = 'error';
+  }
+
+  function start() {
+    if (!ready || started) return;
+    started = true;
+    overlay.hidden = true;
+    canvas.focus();
+    try {
+      Module.callMain([]);
+    } catch (e) {
+      // emscripten_set_main_loop ends main() with an 'unwind' exception: that's normal.
+      if (e !== 'unwind' && !(e && e.name === 'ExitStatus')) throw e;
+    }
+  }
+
+  overlay.addEventListener('click', start);
+  window.addEventListener('keydown', function (e) {
+    if (!started && ready) { e.preventDefault(); start(); }
+  });
+
+  // Gamepads: the browser only reports a pad after one of its buttons is pressed.
+  function updatePads() {
+    const pads = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter(Boolean);
+    if (pads.length) {
+      padsEl.textContent = 'Gamepad: ' + pads.map(p => p.id.replace(/\s*\(.*\)\s*$/, '')).join(', ');
+      padsEl.className = 'connected';
+    } else {
+      padsEl.textContent = 'No gamepad: press a button on yours to connect it';
+      padsEl.className = '';
+    }
+  }
+  window.addEventListener('gamepadconnected', updatePads);
+  window.addEventListener('gamepaddisconnected', updatePads);
+
+  // Full screen: the whole stage, so the canvas keeps its resolution and is just scaled.
+  document.getElementById('fullscreen').addEventListener('click', function () {
+    (stage.requestFullscreen || stage.webkitRequestFullscreen).call(stage);
+    canvas.focus();
+  });
+
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('webglcontextlost', function (e) {
+    e.preventDefault();
+    showError('The graphics (WebGL) were lost. Reload the page to restart.');
+  });
+
+  var Module = {
+    canvas: canvas,
+    print: text => console.log(text),
+    printErr: text => console.warn(text),
+    setStatus: function (text) {
+      // Emscripten reports download progress as "Downloading data... (done/total)"
+      const m = text.match(/\((\d+(?:\.\d+)?)\/(\d+)\)/);
+      if (m) {
+        const pct = Math.round(100 * m[1] / m[2]);
+        bar.style.width = pct + '%';
+        statusEl.textContent = 'Loading… ' + pct + '%';
+      }
+    },
+    onRuntimeInitialized: function () {
+      ready = true;
+      bar.style.width = '100%';
+      statusEl.textContent = 'Click or press a key to start';
+    },
+    onAbort: function (what) {
+      showError('CannonBall stopped: ' + what + '. Reload the page to restart.');
+    },
+    onExit: function () {
+      showError('CannonBall has closed. Reload the page to play again.');
+    },
+  };
+
+  window.addEventListener('error', function (e) {
+    showError((started ? 'CannonBall stopped: ' : 'Could not load CannonBall: ') + e.message +
+              '. Reload the page to restart.');
+  });
+
+  if (!window.WebAssembly) {
+    showError('This browser does not support WebAssembly.');
+  }
+</script>
+<script async src="cannonball.js"></script>
+</body>
+</html>

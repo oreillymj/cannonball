@@ -162,6 +162,24 @@ CannonBall then appears in the Games section of the applications menu, or you ca
 
 The game reads its files from, and saves settings and high scores to, the folder it runs in. So the launcher runs it from `~/.local/share/cannonball`, copying the default `config.xml` there on first run. If `roms/` has the ROMs, they go into the package too, installed in `/usr/share/games/cannonball/roms/` for every user, so the game runs straight after installing. `-NoRoms` leaves them out. A user's own ROMs in `~/.local/share/cannonball/roms` take priority over the packaged ones. If there are none in either place, the launcher shows a message saying where to put them. `-Maintainer "Name <email>"` sets the package's maintainer; by default it is the name and email on your git commits. Remove the package with `sudo apt remove cannonball`.
 
+### Web browser (WebAssembly)
+
+`web-build.ps1` builds CannonBall to run in a web browser, with the ROMs from `roms/` embedded. It uses [Emscripten](https://emscripten.org/), which provides SDL2 for the browser: WebGL for graphics, Web Audio for sound and the Gamepad API for joypads. Zig can compile to WebAssembly too, but it has no browser SDL2. On first run, the script installs a pinned Emscripten into `extern/emsdk/` (about 1 GB). It also needs CMake and Ninja (`zig-setup.ps1` installs them), Git and Python.
+
+    powershell -ExecutionPolicy Bypass -File web-build.ps1
+
+The result is in `build/web/site/`: `index.html` (the launcher page, from `web/index.html`), `cannonball.js`, `cannonball.wasm` and `cannonball.data`. The same files run on any device, because each browser compiles the WebAssembly for its own processor. They must be served by a web server; opening `index.html` from disk doesn't work. To try it locally:
+
+    python -m http.server 8000 --directory build\web\site
+
+Then open http://localhost:8000/. The game starts after a click or key press, because browsers only allow sound after one. Keys: arrows to steer, `Z` to accelerate, `X` to brake, `Space` to change gear, `1` or `Enter` to start, and `Esc` for the menu. A gamepad appears to the page once you press one of its buttons.
+
+`-Deploy user@host` copies the site to a Linux web server over SSH, into `/var/www/html/cannonball` (change it with `-DeployPath`). To deploy without `sudo`, give that user the folder once on the server:
+
+    sudo install -d -o <user> -g <user> /var/www/html/cannonball
+
+`cannonball.data` contains the ROMs, and anyone who can open the page can download it. Keep it on your own network. `-BuildType Debug` adds Emscripten's run-time checks and function names to error messages in the browser console.
+
 ### Android
 
 A minimal Android project (SDL2 + NDK, built with Gradle) lives in `mobile/android`. To build a debug APK on Windows, run:
