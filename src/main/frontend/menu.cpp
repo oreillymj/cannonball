@@ -1048,6 +1048,8 @@ void Menu::redefine_keyboard()
 
 void Menu::redefine_joystick()
 {
+    int last_axis;
+
     if (redef_state == 3 && config.controls.gear != config.controls.GEAR_SEPARATE) // Skip redefine of second gear press
         redef_state++;
 
@@ -1062,16 +1064,15 @@ void Menu::redefine_joystick()
         case 6:
         case 7:
             draw_text(text_redefine.at(redef_state + 4));
-            // Analog controls enabled (Accelerator & Brake): Read axis being pressed
-            if (config.controls.analog == 1 && (redef_state == 0 || redef_state == 1))
+            // Analog controls enabled (Accelerator & Brake): an analog trigger, or a button for
+            // pads whose triggers are buttons (e.g. Switch-style pads' ZL / ZR). Buttons used to
+            // be ignored here, so those pads couldn't get past this step.
+            if (config.controls.analog == 1 && (redef_state == 0 || redef_state == 1) &&
+                (last_axis = input.get_axis_config()) != -1)
             {
-                int last_axis = input.get_axis_config();
-
-                if (last_axis != -1)
-                {
-                    config.controls.axis[redef_state + 1] = last_axis;
-                    redef_state++;
-                }
+                config.controls.axis[redef_state + 1] = last_axis;
+                input.joy_button = -1;
+                redef_state++;
             }
             else if (input.joy_button != -1)
             {
