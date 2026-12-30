@@ -5,6 +5,10 @@ plugins {
 // Repository root (mobile/android/app -> ../../..)
 def repoRoot = file('../../..')
 
+// Android ABIs (CPU types) to build; see defaultConfig.ndk below.
+def cannonballAbis = (findProperty('cannonballAbis') ?: 'arm64-v8a,armeabi-v7a').toString()
+        .split(',')*.trim().findAll { it }
+
 android {
     namespace 'com.github.djyt.cannonball'
     compileSdk 36
@@ -30,7 +34,11 @@ android {
 
         ndk {
             // 32-bit ARM is needed for Fire TV Sticks, most of which run 32-bit Fire OS.
-            abiFilters 'arm64-v8a', 'armeabi-v7a'
+            // build.bat / build.sh pick the ABIs for their target with the cannonballAbis
+            // property (e.g. -PcannonballAbis=arm64-v8a, or the environment variable
+            // ORG_GRADLE_PROJECT_cannonballAbis): android64 = arm64-v8a, firestick =
+            // armeabi-v7a. Without it, both are built.
+            abiFilters(*cannonballAbis)
         }
     }
 

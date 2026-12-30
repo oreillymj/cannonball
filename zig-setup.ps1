@@ -5,6 +5,7 @@ param(
     [switch]$BackupFiles,
     [switch]$Clean,
     [switch]$NoPause,
+    [switch]$ToolsOnly,
     [ValidateSet("Release", "Debug", "RelWithDebInfo", "MinSizeRel")]
     [string]$BuildType = "Release",
     [string]$BuildFolder
@@ -52,6 +53,8 @@ $ProgressPreference = "SilentlyContinue"   # Invoke-WebRequest is very slow in P
 #   -BuildType     Release (default), Debug, RelWithDebInfo, MinSizeRel
 #   -BuildFolder   build directory name (default: build)
 #   -NoPause       don't wait for ENTER at the end (for automation)
+#   -ToolsOnly     only install CMake, Ninja and Zig, then stop (used by
+#                  build.bat for the Linux, Raspberry Pi and web builds)
 # ============================================================
 
 
@@ -474,12 +477,16 @@ if ($missingTools.Count -gt 0 -and -not $isAdmin) {
         }
     }
 
-    Start-Process `
+    # Wait for the elevated copy, so a caller (such as build.bat) doesn't carry on
+    # before the tools are installed, and pass on its exit code.
+    $elevated = Start-Process `
         -FilePath "powershell.exe" `
         -Verb RunAs `
-        -ArgumentList $arguments
+        -ArgumentList $arguments `
+        -Wait `
+        -PassThru
 
-    exit
+    exit $elevated.ExitCode
 }
 
 
@@ -895,6 +902,14 @@ if ($installedVersion -ne $ZIG_VERSION) {
 Write-Host "Zig:"
 Write-Host "  $zigExe"
 Write-Host "  Version: $installedVersion"
+
+
+# -ToolsOnly: CMake, Ninja and Zig are installed; that's all that was asked for.
+if ($ToolsOnly) {
+    Write-Host
+    Write-Host "Tools ready (-ToolsOnly): CMake, Ninja and Zig $ZIG_VERSION."
+    Finish-Script 0
+}
 
 
 # ------------------------------------------------------------

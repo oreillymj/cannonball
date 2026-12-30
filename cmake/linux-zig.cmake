@@ -26,7 +26,7 @@ file(GLOB sdl2_library "${sysroot}/usr/lib/*/libSDL2-2.0.so.0.*")
 file(GLOB sdl2_arch_include "${sysroot}/usr/include/*-linux-gnu*")
 if(NOT sdl2_library OR NOT EXISTS "${sysroot}/usr/include/SDL2/SDL.h")
     message(FATAL_ERROR "SDL2 for Linux not found in CANNONBALL_LINUX_SYSROOT (${sysroot}). "
-                        "Run zig-linux.ps1, which downloads it.")
+                        "Run zig-linux.ps1 (Windows) or zig-linux.sh (Linux), which download it.")
 endif()
 
 # CMakeLists.txt calls find_package(SDL2) in ${sdl2_dir}: give it a config file

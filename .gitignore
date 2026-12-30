@@ -287,6 +287,8 @@ old_version
 
 build/
 build-linux-*/
+build-raspberrypi/
+build-windows/
 extern/
 logs/
 zig-windows.cmake

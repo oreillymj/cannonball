@@ -24,3 +24,7 @@
 # Shell scripts must keep LF endings, even in a Windows checkout used from WSL.
 *.sh    text eol=lf
 gradlew text eol=lf
+
+# Windows batch files need CRLF endings.
+*.bat   text eol=crlf
+*.cmd   text eol=crlf

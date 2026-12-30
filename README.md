@@ -40,6 +40,26 @@ Build
 * Run CMake to generate the relevant build files for your compiler. You can optionally pass -DTARGET=filename to pass a custom .cmake file
 * Compile using your chosen compiler. Further details below.
 
+### One command: build.bat and build.sh
+
+`build.bat` (Windows) and `./build.sh` (Linux) build any platform from either kind of machine, fetching what they need:
+
+    build.bat <target> [options]
+    ./build.sh <target> [options]
+
+| Target | Result | On Windows | On Linux |
+|---|---|---|---|
+| `windows` | `cannonball.exe` | `zig-setup.ps1` | `zig-windows.sh` (cross-compiled with Zig) |
+| `linux` | Linux PC (x86_64) | `zig-linux.ps1 -Arch x86_64` | `linux-setup.sh` on an x86_64 machine; otherwise `zig-linux.sh` |
+| `raspberrypi` | Raspberry Pi 4 / 5, 64-bit Raspberry Pi OS (OpenGL ES) | `zig-linux.ps1 -Arch arm64` | `linux-setup.sh --gles` on the Pi; otherwise `zig-linux.sh --arch arm64` |
+| `android64` | `Cannonball-Android64.apk`, for 64-bit phones and tablets (arm64-v8a) | `mobile\android\Setup-AndroidEnv.ps1` | `mobile/android/setup-android-env.sh` |
+| `firestick` | `Cannonball-FireTV.apk`, for Fire TV Sticks (armeabi-v7a, which every Fire TV device runs) | as `android64` | as `android64` |
+| `web` | WebAssembly site for web browsers | `web-build.ps1` | `web-build.sh` |
+
+Other options go to the script in the table, so they are the ones described in the sections below. For example, `build.bat raspberrypi -Deb` also makes a Debian package, and `./build.sh windows --clean` rebuilds from scratch. On Windows, the `linux`, `raspberrypi` and `web` targets first run `zig-setup.ps1 -ToolsOnly`, which installs CMake, Ninja and Zig if they're missing. The Linux scripts download Zig and Emscripten into `extern/` themselves, and need `cmake`, `ninja-build`, `curl`, `xz-utils`, `unzip`, `zstd`, `git` and `python3` from the system. The Android targets need Android Studio and its SDK components: see `ANDROID_STUDIO_SETUP.md` on the `Android64bit_Build` and `FireStick_Build` branches, or [mobile/android/README.md](mobile/android/README.md).
+
+**Platform branches.** The branches `Windows_Build`, `Linux_Build`, `RaspberryPi_Build`, `Android64bit_Build`, `FireStick_Build` and `WebAssembly` each name their platform in a `BUILD_TARGET` file. On those branches, `build.bat` or `./build.sh` with no target builds that platform. All branches contain the whole source tree, so changes can be merged between them.
+
 ### Visual Studio 2019 Community Edition
 
 * Create to the sub-directory you want to create your build files in (e.g. or vs_build)
